@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -89,6 +90,10 @@ USCP_CONFIG = CsodConfig(
 )
 
 
+# Waits before the 2nd and 3rd attempts to load a listing that timed out.
+LISTING_RETRY_DELAYS = (30.0, 30.0)
+
+
 class CsodScrapeError(Exception):
     """The listing page didn't confirm how many jobs the site has, or its job links didn't load."""
 
@@ -131,7 +136,20 @@ class CsodAdapter:
                 browser.close()
 
     def _scrape_listing(self, page, listing_url: str) -> list[SourceJob]:
-        return _jobs_from_listing(self.config, *_load_listing(page, listing_url))
+        # house.csodfed.com sometimes stalls for a minute or so: on 2026-11-29
+        # the CAO and Clerk listings each timed out at 30s, and SAA, on the same
+        # host, loaded fine 30s later. Retry a navigation timeout before failing.
+        for attempt, delay in enumerate((*LISTING_RETRY_DELAYS, None), start=1):
+            try:
+                return _jobs_from_listing(self.config, *_load_listing(page, listing_url))
+            except PlaywrightTimeout:
+                if delay is None:
+                    raise
+                logger.warning(
+                    "CSOD %s: listing timed out (attempt %d); retrying in %.0fs",
+                    self.config.source_system, attempt, delay,
+                )
+                time.sleep(delay)
 
 
 def _total_count(search_body) -> int | None:

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-30
+
+- Retry a CSOD career-site listing that times out while loading (up to 3 tries, 30s apart). On 2026-11-29 house.csodfed.com stalled for about a minute, so the House CAO and Clerk listings timed out and that day's `ingest-cron` run failed
+
 ## 2026-11-27
 
 - Retry the Library of Congress listing (after 30s, then 60s) when loc.gov answers with no results. On 2026-11-27 it returned an empty but successful response at 10:06 UTC, which failed that day's `ingest-cron` run and skipped LoC's update; the same listing had 17 jobs an hour later

@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
-from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
 from app.ingest.adapters import csod
 from app.ingest.adapters.csod import (
@@ -549,6 +549,61 @@ def test_fetch_jobs_propagates_playwright_errors(monkeypatch):
 
     with pytest.raises(PlaywrightError):
         CsodAdapter(HOUSE_CLERK_CONFIG).fetch_jobs(None)
+
+
+def test_fetch_jobs_retries_listing_timeout(monkeypatch):
+    """house.csodfed.com sometimes stalls; a timed-out listing load is retried."""
+    _use_fake_browser(monkeypatch)
+    sleeps: list[float] = []
+    monkeypatch.setattr(csod.time, "sleep", sleeps.append)
+    attempts = 0
+
+    def flaky_load_listing(page, listing_url):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise PlaywrightTimeout("Page.goto: Timeout 30000ms exceeded.")
+        return _search_body(0), []
+
+    monkeypatch.setattr(csod, "_load_listing", flaky_load_listing)
+
+    assert CsodAdapter(HOUSE_CLERK_CONFIG).fetch_jobs(None) == []
+    assert attempts == 2
+    assert sleeps == [30.0]
+
+
+def test_fetch_jobs_raises_after_repeated_listing_timeouts(monkeypatch):
+    _use_fake_browser(monkeypatch)
+    sleeps: list[float] = []
+    monkeypatch.setattr(csod.time, "sleep", sleeps.append)
+    attempts = 0
+
+    def stalled_load_listing(page, listing_url):
+        nonlocal attempts
+        attempts += 1
+        raise PlaywrightTimeout("Page.goto: Timeout 30000ms exceeded.")
+
+    monkeypatch.setattr(csod, "_load_listing", stalled_load_listing)
+
+    with pytest.raises(PlaywrightTimeout):
+        CsodAdapter(HOUSE_CLERK_CONFIG).fetch_jobs(None)
+    assert attempts == 3
+    assert sleeps == [30.0, 30.0]
+
+
+def test_fetch_jobs_does_not_retry_other_playwright_errors(monkeypatch):
+    _use_fake_browser(monkeypatch)
+    sleeps: list[float] = []
+    monkeypatch.setattr(csod.time, "sleep", sleeps.append)
+
+    def broken_load_listing(page, listing_url):
+        raise PlaywrightError("net::ERR_NAME_NOT_RESOLVED")
+
+    monkeypatch.setattr(csod, "_load_listing", broken_load_listing)
+
+    with pytest.raises(PlaywrightError):
+        CsodAdapter(HOUSE_CLERK_CONFIG).fetch_jobs(None)
+    assert sleeps == []
 
 
 def test_fetch_jobs_enrichment_failure_on_one_job_keeps_the_others(monkeypatch):
