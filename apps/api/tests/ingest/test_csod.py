@@ -457,8 +457,10 @@ class _FakePage:
         self.details = details or {}
         self.fail_urls = fail_urls
         self.url = "about:blank"
+        self.visited: list[str] = []
 
     def goto(self, url, **kwargs):
+        self.visited.append(url)
         if url in self.fail_urls:
             raise PlaywrightError(f"net::ERR_CONNECTION_RESET at {url}")
         self.url = url
@@ -553,7 +555,6 @@ def test_fetch_jobs_propagates_playwright_errors(monkeypatch):
 
 def test_fetch_jobs_retries_listing_timeout(monkeypatch):
     """house.csodfed.com sometimes stalls; a timed-out listing load is retried."""
-    _use_fake_browser(monkeypatch)
     sleeps: list[float] = []
     monkeypatch.setattr(csod.time, "sleep", sleeps.append)
     attempts = 0
@@ -567,9 +568,14 @@ def test_fetch_jobs_retries_listing_timeout(monkeypatch):
 
     monkeypatch.setattr(csod, "_load_listing", flaky_load_listing)
 
+    page = _FakePage()
+    _use_fake_browser(monkeypatch, page)
+
     assert CsodAdapter(HOUSE_CLERK_CONFIG).fetch_jobs(None) == []
     assert attempts == 2
     assert sleeps == [30.0]
+    # The timed-out page is left before retrying, so its late response is ignored.
+    assert page.visited == ["about:blank"]
 
 
 def test_fetch_jobs_raises_after_repeated_listing_timeouts(monkeypatch):

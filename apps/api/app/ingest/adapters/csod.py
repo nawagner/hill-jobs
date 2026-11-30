@@ -150,6 +150,13 @@ class CsodAdapter:
                     self.config.source_system, attempt, delay,
                 )
                 time.sleep(delay)
+                # Chromium keeps loading the timed-out page, so its job-search
+                # response can arrive during the sleep and be taken for the
+                # retry's. Leave that page first so the retry sees only its own.
+                try:
+                    page.goto("about:blank")
+                except PlaywrightError:
+                    pass
 
 
 def _total_count(search_body) -> int | None:
