@@ -2,6 +2,7 @@
 
 ## 2026-12-03
 
+- HVAPS: when the parser can't find a new listing's title or office ("Unknown Position", "U.S. House of Representatives"), ask Claude Haiku via OpenRouter, the same way salaries fall back to it (`app/ingest/llm_hvaps_extractor.py`). The answer is used only if it checks out: a sitting member from the member list, a known House or joint committee, and otherwise a name or title whose every word appears in the listing. Only new listings are sent; an existing listing keeps the answer it already has across the daily re-ingest, so each listing costs at most one call
 - HVAPS: name the committee, caucus or member-elect that posted a listing instead of falling back to "U.S. House of Representatives". Of the 84 open HVAPS listings on 2026-12-03, about 55 had the generic employer; now 2 do (both anonymous postings)
   - Committee staff jobs use the resume bank's spelling plus the party, e.g. "House Energy and Commerce Committee - Democrats", so the Committee and Party filters pick them up, and cross-source dedup now treats two spellings of the same committee's staff as one office
   - Titles: read "TITLE:" lines, skip a committee name or "CMT Counsel Posting" sitting where a title would be, and handle lowercase roles ("seeks counsels and professional staff members"). When a committee posts one title for several subcommittees, the title names the subcommittee ("Counsel or Professional Staff Member, Aviation Subcommittee")

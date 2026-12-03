@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from app.categorization.classify_job import classify_job
 from app.data.members import find_member
 from app.data.organizations import staff_committee
+from app.ingest.hvaps_pdf_parser import GENERIC_ORGANIZATION, UNKNOWN_TITLE
+from app.ingest.llm_hvaps_extractor import extract_title_and_office_with_llm, needs_llm
 from app.ingest.llm_salary_extractor import extract_salary_with_llm
 from app.ingest.salary_parser import parse_salary_from_text
 from app.models.jobs import Job
@@ -53,6 +55,9 @@ def upsert_jobs(
 
     for src in jobs:
         existing = _find_existing(session, src)
+
+        if src.source_system == HVAPS_SOURCE_SYSTEM:
+            _fill_hvaps_title_and_office(src, existing)
 
         # Enrich salary via regex then LLM if adapter provided none
         if src.salary_min is None and src.description_text:
@@ -187,6 +192,43 @@ def _insert_new(session: Session, src: SourceJob, now: datetime) -> Job:
     )
     session.add(job)
     return job
+
+
+HVAPS_SOURCE_SYSTEM = "house-hvaps"
+
+
+def _fill_hvaps_title_and_office(src: SourceJob, existing: Job | None) -> None:
+    """When the HVAPS parser couldn't find a title or office, ask the LLM once.
+
+    Only new listings go to the model. An existing listing keeps the title and
+    office it already has, rather than the parser's fallback, so the model's
+    answer survives the daily re-ingest and isn't asked for again.
+    """
+    if not needs_llm(src.title, src.source_organization):
+        return
+    if existing is not None:
+        if src.title == UNKNOWN_TITLE and existing.title != UNKNOWN_TITLE:
+            src.title = existing.title
+        if (
+            src.source_organization == GENERIC_ORGANIZATION
+            and existing.source_organization != GENERIC_ORGANIZATION
+        ):
+            src.source_organization = existing.source_organization
+        return
+    try:
+        found = extract_title_and_office_with_llm(src.description_text or "")
+    except Exception:
+        logger.exception("LLM title/office extraction failed for %s", src.source_job_id)
+        return
+    if found is None:
+        return
+    if src.title == UNKNOWN_TITLE and found.title:
+        src.title = found.title
+    if src.source_organization == GENERIC_ORGANIZATION and found.organization:
+        src.source_organization = found.organization
+    logger.info(
+        "LLM filled HVAPS %s: title=%r, office=%r", src.source_job_id, src.title, src.source_organization
+    )
 
 
 def _enrich_salary(src: SourceJob, existing: Job | None) -> None:

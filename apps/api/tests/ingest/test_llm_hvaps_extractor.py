@@ -1,0 +1,188 @@
+import json
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+import httpx
+
+from app.ingest.hvaps_pdf_parser import GENERIC_ORGANIZATION, UNKNOWN_TITLE
+from app.ingest.llm_hvaps_extractor import HvapsLlmResult, extract_title_and_office_with_llm
+from app.ingest.upsert_jobs import upsert_jobs
+from app.models.jobs import Job
+from app.schemas.ingest import SourceJob
+
+POST = "app.ingest.llm_hvaps_extractor.httpx.post"
+
+
+def _mock_response(payload: dict | str, status_code: int = 200) -> httpx.Response:
+    content = payload if isinstance(payload, str) else json.dumps(payload)
+    return httpx.Response(
+        status_code=status_code,
+        json={"choices": [{"message": {"content": content}}]},
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+    )
+
+
+def _ask(listing: str, payload: dict | str) -> HvapsLlmResult | None:
+    with patch(POST, return_value=_mock_response(payload)):
+        return extract_title_and_office_with_llm(listing, api_key="test-key")
+
+
+# --- What the model's answer is checked against -------------------------------
+
+
+def test_member_is_resolved_to_the_canonical_name():
+    listing = "MEM-1\nCongressman Harder's team seeks a Communications Director in Washington."
+    result = _ask(
+        listing,
+        {"title": "Communications Director", "office_kind": "member", "office_name": "Josh Harder", "party": "D"},
+    )
+    assert result == HvapsLlmResult(title="Communications Director", organization="Rep. Josh Harder")
+
+
+def test_member_elect_must_be_named_in_the_listing():
+    listing = "MEM-1\nIncoming Congressman Adrian Boafo's office seeks a Digital Director."
+    named = _ask(listing, {"title": None, "office_kind": "member_elect", "office_name": "Adrian Boafo"})
+    assert named == HvapsLlmResult(title=None, organization="Rep.-elect Adrian Boafo")
+
+    invented = _ask(listing, {"title": None, "office_kind": "member_elect", "office_name": "Jordan Smith"})
+    assert invented is None
+
+
+def test_committee_must_be_a_known_committee():
+    listing = "MEM-1\nThe E&C Democrats are hiring a Law Clerk for the full Committee."
+    result = _ask(
+        listing,
+        {"title": "Law Clerk", "office_kind": "committee", "office_name": "Energy and Commerce", "party": "D"},
+    )
+    assert result == HvapsLlmResult(
+        title="Law Clerk", organization="House Energy and Commerce Committee - Democrats"
+    )
+
+    unknown = _ask(listing, {"title": None, "office_kind": "committee", "office_name": "Space Lasers"})
+    assert unknown is None
+
+
+def test_joint_committee_takes_no_party():
+    listing = "MEM-1\nThe Joint Committee on Taxation seeks an administrative professional."
+    result = _ask(
+        listing,
+        {"title": None, "office_kind": "committee", "office_name": "Joint Committee on Taxation", "party": "D"},
+    )
+    assert result == HvapsLlmResult(title=None, organization="Joint Committee on Taxation")
+
+
+def test_title_words_must_appear_in_the_listing():
+    listing = "MEM-1\nThe office seeks a Press/Digital Assistant to support the communications team."
+    kept = _ask(listing, {"title": "Press/Digital Assistant", "office_kind": "anonymous", "office_name": None})
+    assert kept == HvapsLlmResult(title="Press/Digital Assistant", organization=None)
+
+    invented = _ask(listing, {"title": "Chief of Staff", "office_kind": "anonymous", "office_name": None})
+    assert invented is None
+
+
+def test_other_offices_must_be_named_in_the_listing():
+    listing = "MEM-1\nThe New Democrat Coalition is hiring a Press Secretary."
+    result = _ask(listing, {"title": "Press Secretary", "office_kind": "other", "office_name": "New Democrat Coalition"})
+    assert result == HvapsLlmResult(title="Press Secretary", organization="New Democrat Coalition")
+
+    invented = _ask(listing, {"title": None, "office_kind": "other", "office_name": "Blue Dog Coalition"})
+    assert invented is None
+
+
+def test_code_fenced_json_is_accepted():
+    listing = "MEM-1\nThe office seeks a Scheduler."
+    fenced = '```json\n{"title": "Scheduler", "office_kind": "anonymous", "office_name": null}\n```'
+    assert _ask(listing, fenced) == HvapsLlmResult(title="Scheduler", organization=None)
+
+
+def test_failures_return_none():
+    listing = "MEM-1\nThe office seeks a Scheduler."
+    assert _ask(listing, "not json") is None
+    assert _ask(listing, "[1, 2]") is None
+    with patch(POST, side_effect=httpx.ConnectError("down")):
+        assert extract_title_and_office_with_llm(listing, api_key="test-key") is None
+    with patch(POST, return_value=_mock_response({}, status_code=500)):
+        assert extract_title_and_office_with_llm(listing, api_key="test-key") is None
+
+
+def test_no_api_key_skips_the_call(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    with patch(POST) as post:
+        assert extract_title_and_office_with_llm("MEM-1\ntext") is None
+    post.assert_not_called()
+
+
+# --- When upsert asks the model -----------------------------------------------
+
+
+def _hvaps_job(**overrides) -> SourceJob:
+    defaults = dict(
+        source_system="house-hvaps",
+        source_organization=GENERIC_ORGANIZATION,
+        source_job_id="MEM-900-26",
+        source_url="https://example.com/hvaps.pdf",
+        title=UNKNOWN_TITLE,
+        description_html="<p>listing</p>",
+        description_text="MEM-900-26\nThe E&C Democrats seek a Law Clerk.",
+        raw_payload={"source_job_id": "MEM-900-26"},
+        salary_min=60000,
+        salary_max=60000,
+        salary_period="yearly",
+    )
+    defaults.update(overrides)
+    return SourceJob(**defaults)
+
+
+LLM = "app.ingest.upsert_jobs.extract_title_and_office_with_llm"
+
+
+def test_new_listing_with_fallbacks_asks_the_model(db_session):
+    found = HvapsLlmResult(title="Law Clerk", organization="House Energy and Commerce Committee - Democrats")
+    with patch(LLM, return_value=found) as llm:
+        result = upsert_jobs(db_session, [_hvaps_job()], datetime.now(timezone.utc))
+    llm.assert_called_once()
+    assert result.created == 1
+    job = db_session.query(Job).one()
+    assert job.title == "Law Clerk"
+    assert job.source_organization == "House Energy and Commerce Committee - Democrats"
+
+
+def test_parsed_listing_skips_the_model(db_session):
+    src = _hvaps_job(title="Law Clerk", source_organization="Rep. Josh Harder")
+    with patch(LLM) as llm:
+        upsert_jobs(db_session, [src], datetime.now(timezone.utc))
+    llm.assert_not_called()
+
+
+def test_model_answer_survives_the_next_ingest(db_session):
+    """The next day's parse falls back again; the listing keeps the model's answer."""
+    now = datetime.now(timezone.utc)
+    found = HvapsLlmResult(title="Law Clerk", organization="House Energy and Commerce Committee - Democrats")
+    with patch(LLM, return_value=found):
+        upsert_jobs(db_session, [_hvaps_job()], now)
+
+    with patch(LLM) as llm:
+        result = upsert_jobs(db_session, [_hvaps_job()], now)
+    llm.assert_not_called()
+    assert result.unchanged == 1
+    job = db_session.query(Job).one()
+    assert job.title == "Law Clerk"
+    assert job.source_organization == "House Energy and Commerce Committee - Democrats"
+
+
+def test_model_failure_keeps_the_parser_fallbacks(db_session):
+    with patch(LLM, return_value=None):
+        upsert_jobs(db_session, [_hvaps_job()], datetime.now(timezone.utc))
+    job = db_session.query(Job).one()
+    assert job.title == UNKNOWN_TITLE
+    assert job.source_organization == GENERIC_ORGANIZATION
+
+
+def test_partial_answer_fills_only_what_fell_back(db_session):
+    src = _hvaps_job(title="Scheduler")
+    found = HvapsLlmResult(title="Something Else", organization="Rep. Josh Harder")
+    with patch(LLM, return_value=found):
+        upsert_jobs(db_session, [src], datetime.now(timezone.utc))
+    job = db_session.query(Job).one()
+    assert job.title == "Scheduler"
+    assert job.source_organization == "Rep. Josh Harder"
