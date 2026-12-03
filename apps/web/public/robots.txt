@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+# Personal links from subscription emails
+Disallow: /preferences/
+Disallow: /subscribe/confirm/
+
+Sitemap: https://hill-jobs.org/sitemap.xml

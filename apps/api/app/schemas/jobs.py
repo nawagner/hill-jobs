@@ -56,3 +56,10 @@ class JobSearchResponse(BaseModel):
     total: int
     page: int = 1
     page_size: int = 20
+
+
+class SitemapJobItem(BaseModel):
+    """One open job for the web app's sitemap.xml."""
+
+    slug: str
+    updated_at: datetime | None = None

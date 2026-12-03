@@ -16,6 +16,7 @@ from app.schemas.jobs import (
     JobSearchResponse,
     MemberItem,
     OrganizationItem,
+    SitemapJobItem,
     StateItem,
 )
 from app.search.query_jobs import query_jobs
@@ -106,6 +107,24 @@ def list_jobs(
         total=total,
         page=page,
     )
+
+
+@router.get("/sitemap-jobs", response_model=list[SitemapJobItem])
+def sitemap_jobs(db: Session = Depends(get_db)):
+    """Slugs of every job that isn't closed, for the web app's sitemap.xml.
+
+    One request instead of paging through /api/jobs 20 at a time. The web
+    Worker turns this into https://hill-jobs.org/sitemap.xml.
+    """
+    stmt = (
+        select(Job.slug, Job.updated_at)
+        .where(Job.status != "closed")
+        .order_by(Job.slug)
+    )
+    return [
+        SitemapJobItem(slug=slug, updated_at=updated_at)
+        for slug, updated_at in db.execute(stmt).all()
+    ]
 
 
 @router.get("/jobs/{slug}", response_model=JobDetail)

@@ -8,7 +8,11 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
+    // Let the Worker see every request, so /sitemap.xml isn't answered with
+    // index.html by the single-page fallback. The Worker passes everything it
+    // doesn't handle on to ASSETS.
+    "run_worker_first": true
   },
   "vars": {
     "API_BASE_URL": "https://beneficial-beauty-production.up.railway.app"

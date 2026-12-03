@@ -469,3 +469,13 @@ def test_committee_filter_includes_committee_staff(test_client, db_session):
     assert "foreign-gop" not in finance
     armed_services = _slugs(test_client, committee="HSAS")
     assert "hasc-dem" in armed_services
+
+
+def test_sitemap_jobs_lists_only_jobs_that_are_not_closed(test_client, db_session):
+    _seed_jobs(db_session)
+    response = test_client.get("/api/sitemap-jobs")
+    assert response.status_code == 200
+    items = response.json()
+    slugs = [item["slug"] for item in items]
+    assert slugs == ["loc-201", "senate-101", "senate-102"]
+    assert all("updated_at" in item for item in items)

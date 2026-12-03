@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-03
+
+- Serve a real `robots.txt` and `sitemap.xml` on hill-jobs.org. Both used to return the homepage HTML, so search engines had no sitemap. The web Worker now builds `/sitemap.xml` from a new `GET /api/sitemap-jobs` endpoint (slugs of every job that isn't closed), and `robots.txt` keeps crawlers out of the personal `/preferences/` and `/subscribe/confirm/` links
+  - The Worker now runs before static assets (`run_worker_first`), since the single-page fallback would otherwise answer `/sitemap.xml` with `index.html`
+
 ## 2026-11-30
 
 - Retry a CSOD career-site listing that times out while loading (up to 3 tries, 30s apart). On 2026-11-29 house.csodfed.com stalled for about a minute, so the House CAO and Clerk listings timed out and that day's `ingest-cron` run failed
