@@ -2,6 +2,10 @@
 
 ## 2026-12-03
 
+- HVAPS: name the committee, caucus or member-elect that posted a listing instead of falling back to "U.S. House of Representatives". Of the 84 open HVAPS listings on 2026-12-03, about 55 had the generic employer; now 2 do (both anonymous postings)
+  - Committee staff jobs use the resume bank's spelling plus the party, e.g. "House Energy and Commerce Committee - Democrats", so the Committee and Party filters pick them up, and cross-source dedup now treats two spellings of the same committee's staff as one office
+  - Titles: read "TITLE:" lines, skip a committee name or "CMT Counsel Posting" sitting where a title would be, and handle lowercase roles ("seeks counsels and professional staff members"). When a committee posts one title for several subcommittees, the title names the subcommittee ("Counsel or Professional Staff Member, Aviation Subcommittee")
+  - New regression fixture with every listing open on 2026-12-03 and its expected title and employer
 - Serve a real `robots.txt` and `sitemap.xml` on hill-jobs.org. Both used to return the homepage HTML, so search engines had no sitemap. The web Worker now builds `/sitemap.xml` from a new `GET /api/sitemap-jobs` endpoint (slugs of every job that isn't closed), and `robots.txt` keeps crawlers out of the personal `/preferences/` and `/subscribe/confirm/` links
   - The Worker now runs before static assets (`run_worker_first`), since the single-page fallback would otherwise answer `/sitemap.xml` with `index.html`
 

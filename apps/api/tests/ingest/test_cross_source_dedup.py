@@ -246,3 +246,44 @@ def test_dedup_does_not_join_two_members_with_one_last_name(db_session):
         title="Scheduler",
     )], now)
     assert result.created == 1
+
+
+def test_hvaps_committee_matches_domewatch_spelling(db_session):
+    """HVAPS and Domewatch spell one committee's staff differently; it's still one job."""
+    now = datetime.now(timezone.utc)
+    domewatch_job = _make_source_job(
+        source_system="house-dems-resumebank",
+        source_job_id="DW-500",
+        source_organization="House Energy and Commerce Committee",
+        title="Law Clerk",
+    )
+    assert upsert_jobs(db_session, [domewatch_job], now).created == 1
+
+    hvaps_job = _make_source_job(
+        source_system="house-hvaps",
+        source_job_id="MEM-336-26",
+        source_organization="House Energy and Commerce Committee - Democrats",
+        title="Law Clerk",
+    )
+    result = upsert_jobs(db_session, [hvaps_job], now)
+    assert result.skipped == 1
+    assert result.created == 0
+
+
+def test_hvaps_different_committees_not_deduped(db_session):
+    now = datetime.now(timezone.utc)
+    domewatch_job = _make_source_job(
+        source_system="house-dems-resumebank",
+        source_job_id="DW-501",
+        source_organization="House Judiciary Committee",
+        title="Law Clerk",
+    )
+    assert upsert_jobs(db_session, [domewatch_job], now).created == 1
+
+    hvaps_job = _make_source_job(
+        source_system="house-hvaps",
+        source_job_id="MEM-337-26",
+        source_organization="House Energy and Commerce Committee - Democrats",
+        title="Law Clerk",
+    )
+    assert upsert_jobs(db_session, [hvaps_job], now).created == 1

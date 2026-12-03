@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.categorization.classify_job import classify_job
 from app.data.members import find_member
+from app.data.organizations import staff_committee
 from app.ingest.llm_salary_extractor import extract_salary_with_llm
 from app.ingest.salary_parser import parse_salary_from_text
 from app.models.jobs import Job
@@ -227,6 +228,7 @@ def _find_cross_source_duplicate(session: Session, src: SourceJob) -> Job | None
     normalized_title = _normalize_for_matching(src.title)
     normalized_org = _normalize_for_matching(src.source_organization)
     member = find_member(src.source_organization)
+    committee = None if member else staff_committee(src.source_system, src.source_organization)
 
     candidates = (
         session.execute(
@@ -244,8 +246,16 @@ def _find_cross_source_duplicate(session: Session, src: SourceJob) -> Job | None
         # The same office, however each source spells it: HVAPS gives
         # "Rep. Henry C. Johnson" where Domewatch gives "Rep. Hank Johnson".
         candidate_member = find_member(job.source_organization)
+        # The same committee's staff: HVAPS gives "House Energy and Commerce
+        # Committee - Democrats" where Domewatch gives "House Energy and Commerce Committee".
+        candidate_committee = (
+            None if candidate_member else staff_committee(job.source_system, job.source_organization)
+        )
         if member and candidate_member:
             if candidate_member.id != member.id:
+                continue
+        elif committee and candidate_committee:
+            if candidate_committee != committee:
                 continue
         elif _normalize_for_matching(job.source_organization) != normalized_org:
             continue

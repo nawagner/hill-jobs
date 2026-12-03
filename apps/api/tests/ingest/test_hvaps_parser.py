@@ -305,7 +305,7 @@ def test_extract_org_provides():
 
 def test_extract_org_committee_staff():
     chunk = "MEM-057-26\nThe Democratic Staff of the House Committee on Veterans\u2019 Affairs seeks a press/digital intern"
-    assert _extract_organization(chunk) == "Democratic Staff of the House Committee on Veterans\u2019 Affairs"
+    assert _extract_organization(chunk) == "House Veterans' Affairs Committee - Democrats"
 
 
 def test_extract_org_district_comma():
@@ -414,7 +414,7 @@ def test_parse_listing_committee_internship():
     result = _parse_listing(chunk)
     assert result is not None
     assert result["source_job_id"] == "MEM-057-26"
-    assert "Committee on Veterans" in result["organization"]
+    assert result["organization"] == "House Veterans' Affairs Committee - Democrats"
     assert "intern" in result["title"].lower()
 
 
@@ -787,6 +787,118 @@ def test_titles_for_listings_open_on_2026_10_12():
     listings = json.loads((FIXTURES / "listings_2026-10-12.json").read_text())
     titles = {item["source_job_id"]: _parse_listing(item["text"])["title"] for item in listings}
     assert titles == {item["source_job_id"]: item["expected_title"] for item in listings}
+
+
+def test_titles_and_employers_for_listings_open_on_2026_12_03():
+    """Every HVAPS listing open on 2026-12-03, with the title and employer each should get.
+
+    This bulletin run was heavy on committee staff postings (Energy and Commerce,
+    Oversight, Transportation and Infrastructure, Judiciary, Veterans' Affairs), most
+    of which used to fall back to "U.S. House of Representatives". When a change
+    improves a value, update the fixture.
+    """
+    listings = json.loads((FIXTURES / "listings_2026-12-03.json").read_text())
+    parsed = {item["source_job_id"]: _parse_listing(item["text"]) for item in listings}
+    assert {k: v["title"] for k, v in parsed.items()} == {
+        item["source_job_id"]: item["expected_title"] for item in listings
+    }
+    assert {k: v["organization"] for k, v in parsed.items()} == {
+        item["source_job_id"]: item["expected_organization"] for item in listings
+    }
+
+
+@pytest.mark.parametrize(
+    "chunk, expected",
+    [
+        pytest.param(
+            "MEM-1\nThe Committee on Oversight and Government Reform, Democratic staff, seeks an Investigator",
+            "House Oversight and Government Reform Committee - Democrats",
+            id="committee-on-comma-party",
+        ),
+        pytest.param(
+            "MEM-1\nHouse Judiciary Committee Democratic Staff seeks Staff Assistants",
+            "House Judiciary Committee - Democrats",
+            id="name-committee",
+        ),
+        pytest.param(
+            "MEM-1\nThe Democratic staff of the Transportation and Infrastructure Subcommittee on Aviation is\nseeking an intern",
+            "House Transportation and Infrastructure Committee - Democrats",
+            id="parent-of-subcommittee",
+        ),
+        pytest.param(
+            "MEM-1\nThe Joint Committee on Taxation seeks a Legal Research Analyst",
+            "Joint Committee on Taxation",
+            id="joint",
+        ),
+        pytest.param(
+            "MEM-1\nThe House Committee on Science, Space, and Technology Democrats seek to fill a Counsel\n"
+            "position, working with Republican staff and Senators.",
+            "House Science, Space, and Technology Committee - Democrats",
+            id="party-beside-name-wins",
+        ),
+        pytest.param(
+            "MEM-1\nA senior Republican member serving on the House Financial Services Committee is\nseeking a fellow",
+            None,
+            id="member-serving-on-committee-is-not-committee-staff",
+        ),
+        pytest.param(
+            "MEM-1\nRepresentative-elect Eric Jones (CA-04) seeks a Legislative Director",
+            "Rep.-elect Eric Jones",
+            id="representative-elect",
+        ),
+        pytest.param(
+            "MEM-1\nThe Office of Congresswoman-Elect Nancy Lacore (SC-01) seeks a Scheduler",
+            "Rep.-elect Nancy Lacore",
+            id="congresswoman-elect",
+        ),
+        pytest.param(
+            "MEM-1\nCongresswoman Doris Matsui, representing the 7th Congressional District of California, seeks",
+            "Rep. Doris Matsui",
+            id="representing",
+        ),
+        pytest.param(
+            "MEM-1\nThe New Democrat Coalition is hiring a Press Secretary",
+            "New Democrat Coalition",
+            id="coalition",
+        ),
+        pytest.param(
+            "MEM-1\nStaff Assistant\nMassachusetts Democratic Congressman-elect seeks a Staff Assistant",
+            "Massachusetts Democratic Congressman-elect",
+            id="anonymous-with-state",
+        ),
+        pytest.param(
+            "MEM-1\nMember Office seeking a Press Secretary for their office.",
+            None,
+            id="anonymous",
+        ),
+    ],
+)
+def test_extract_organization_offices(chunk, expected):
+    assert _extract_organization(chunk) == expected
+
+
+def test_title_from_title_label_not_committee_heading():
+    chunk = (
+        "MEM-374-26\nHOUSE COMMITTEE ON VETERANS\u2019 AFFAIRS\n"
+        "TITLE: Professional Staff Member, Subcommittee on Health, House Committee on\n"
+        "Veterans\u2019 Affairs (Democratic Staff)\n"
+        "SUMMARY: The Democratic staff of the House Committee on Veterans\u2019 Affairs seeks a"
+    )
+    assert _parse_listing(chunk)["title"] == "Professional Staff Member, Health Subcommittee"
+
+
+def test_subcommittee_only_added_for_committee_employers():
+    """A member's office that mentions a subcommittee keeps its plain title."""
+    chunk = (
+        "MEM-224-26\nThe Office of Representative Ruiz seeks a Legislative Assistant to lead a\n"
+        "portfolio on the Energy and Commerce Health Subcommittee in his Washington, D.C. office."
+    )
+    assert _parse_listing(chunk)["title"] == "Legislative Assistant"
+
+
+def test_location_keeps_first_sentence():
+    chunk = "MEM-1\nLocation: Washington, DC. In person when the House is in session; hybrid otherwise."
+    assert _extract_location(chunk) == "Washington, DC"
 
 
 @pytest.mark.parametrize(
