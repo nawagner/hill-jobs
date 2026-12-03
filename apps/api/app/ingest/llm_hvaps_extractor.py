@@ -11,8 +11,8 @@ asks the model, then checks its answer before using it:
   parser writes committees ("House Energy and Commerce Committee - Democrats");
 - every word of a title must appear in the listing.
 
-Anything that fails a check is dropped, so the parser's answer stands. Same
-OpenRouter key and model as the salary fallback (llm_salary_extractor.py).
+Anything that fails a check is dropped, so the parser's answer stands. Uses the
+same OpenRouter key as the salary fallback (llm_salary_extractor.py).
 """
 
 import json
@@ -29,9 +29,39 @@ from app.ingest.hvaps_pdf_parser import (
     UNKNOWN_TITLE,
     _known_committee,
 )
-from app.ingest.llm_salary_extractor import MODEL, OPENROUTER_URL
+from app.ingest.llm_salary_extractor import OPENROUTER_URL
 
 logger = logging.getLogger(__name__)
+
+# Meta Muse Ember: on Artificial Analysis (snapshot 2026-11-11) it scores 36.0 on
+# the Intelligence Index to Claude Haiku 5.5's 36.5, at the same $0.10 / $0.50 per
+# 1M tokens, but uses about a third of the tokens ($0.14 vs $0.41 per index task)
+# and answers about twice as fast. No cheaper model on OpenRouter came within
+# 3 points of either.
+MODEL = "meta/muse-ember"
+
+# The answer, as a JSON schema the model must follow (OpenRouter structured outputs)
+RESPONSE_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "hvaps_listing",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": ["string", "null"]},
+                "office_kind": {
+                    "type": "string",
+                    "enum": ["member", "member_elect", "committee", "other", "anonymous"],
+                },
+                "office_name": {"type": ["string", "null"]},
+                "party": {"type": ["string", "null"], "enum": ["D", "R", None]},
+            },
+            "required": ["title", "office_kind", "office_name", "party"],
+            "additionalProperties": False,
+        },
+    },
+}
 
 SYSTEM_PROMPT = """\
 You read one job listing from the U.S. House Vacancy Announcement and Placement
@@ -91,8 +121,12 @@ def extract_title_and_office_with_llm(
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": text},
                 ],
-                # The answer is one short JSON object.
-                "max_tokens": 200,
+                "response_format": RESPONSE_FORMAT,
+                # Reading a title and office off a listing needs little thinking.
+                # The limit covers that reasoning plus one short JSON object, so the
+                # answer isn't cut off.
+                "reasoning": {"effort": "low", "exclude": True},
+                "max_tokens": 1000,
             },
             timeout=30,
         )

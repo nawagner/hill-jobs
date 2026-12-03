@@ -95,6 +95,18 @@ def test_code_fenced_json_is_accepted():
     assert _ask(listing, fenced) == HvapsLlmResult(title="Scheduler", organization=None)
 
 
+def test_request_uses_muse_ember_with_a_schema_and_low_effort():
+    listing = "MEM-1\nThe office seeks a Scheduler."
+    reply = _mock_response({"title": "Scheduler", "office_kind": "anonymous", "office_name": None, "party": None})
+    with patch(POST, return_value=reply) as post:
+        extract_title_and_office_with_llm(listing, api_key="test-key")
+    body = post.call_args.kwargs["json"]
+    assert body["model"] == "meta/muse-ember"
+    assert body["response_format"]["type"] == "json_schema"
+    assert body["reasoning"] == {"effort": "low", "exclude": True}
+    assert body["max_tokens"] >= 1000
+
+
 def test_failures_return_none():
     listing = "MEM-1\nThe office seeks a Scheduler."
     assert _ask(listing, "not json") is None

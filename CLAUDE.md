@@ -101,7 +101,7 @@ curl -X POST "https://beneficial-beauty-production.up.railway.app/api/internal/i
 | `UsajobsAdapter` (GPO) | `gpo-usajobs` | USAJobs API (needs key) | Railway cron |
 | `CboBizmerlinAdapter` | `cbo-bizmerlin` | REST API (cbo.clayhr.com, formerly BizMerlin) | Railway cron |
 | `CsodAdapter` | `csod-house-cao`, `csod-house-clerk`, `csod-house-saa`, `csod-house-green-gold`, `csod-uscp` | Playwright (Chromium) | Railway cron |
-| `HvapsEmailAdapter` | `house-hvaps` | Gmail IMAP → PDF parsing (Claude Haiku fills in a new listing's title or office only when the parser falls back; `llm_hvaps_extractor.py`) | Railway cron |
+| `HvapsEmailAdapter` | `house-hvaps` | Gmail IMAP → PDF parsing (Meta Muse Ember via OpenRouter fills in a new listing's title or office only when the parser falls back; `llm_hvaps_extractor.py`) | Railway cron |
 | HVAPS endpoint | `house-hvaps` | PDF parsing (manual URL fallback) | Railway API |
 | `ManualAdapter` | `manual` | Hand-added entries in `apps/api/app/data/manual_jobs.py` | Railway cron |
 
