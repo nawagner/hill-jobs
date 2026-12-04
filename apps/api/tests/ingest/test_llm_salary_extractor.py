@@ -90,10 +90,12 @@ def test_infers_period_when_missing():
     assert result.period == "yearly"
 
 
-def test_requests_claude_haiku():
+def test_request_uses_muse_ember_with_a_schema_and_low_effort():
     resp = _mock_response('{"min": 50000, "max": 75000, "period": "yearly"}')
     with patch("app.ingest.llm_salary_extractor.httpx.post", return_value=resp) as post:
         extract_salary_with_llm("some text", api_key="test-key")
     body = post.call_args.kwargs["json"]
-    assert body["model"] == "anthropic/claude-haiku-5.5"
-    assert body["max_tokens"] == 200
+    assert body["model"] == "meta/muse-ember"
+    assert body["response_format"]["json_schema"]["schema"]["required"] == ["min", "max", "period"]
+    assert body["reasoning"] == {"effort": "low", "exclude": True}
+    assert body["max_tokens"] >= 1000

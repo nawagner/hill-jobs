@@ -1,4 +1,4 @@
-"""Extract salary from job description text using Claude Haiku via OpenRouter.
+"""Extract salary from job description text using Meta Muse Ember via OpenRouter.
 
 Used as a fallback when regex-based salary parsing finds nothing.
 """
@@ -14,10 +14,40 @@ from app.ingest.salary_parser import ParsedSalary
 logger = logging.getLogger(__name__)
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-# Claude Haiku 5.5: the highest Artificial Analysis Intelligence Index score
-# among the low-cost fast models (Nov 2026), at $0.10 / $0.50 per 1M tokens,
-# below Gemini 3.1 Flash-Lite's $0.25 / $1.50.
-MODEL = "anthropic/claude-haiku-5.5"
+# Meta Muse Ember, shared with the HVAPS fallback (llm_hvaps_extractor.py). On
+# Artificial Analysis (snapshot 2026-11-11) it scores 36.0 on the Intelligence
+# Index to Claude Haiku 5.5's 36.5, at the same $0.10 / $0.50 per 1M tokens, but
+# uses about a third of the tokens ($0.14 vs $0.41 per index task) and answers
+# about twice as fast. No cheaper model on OpenRouter came within 3 points.
+MODEL = "meta/muse-ember"
+
+# Pulling a field out of a posting needs little thinking. The token limit covers
+# that reasoning plus one short JSON object, so the answer isn't cut off.
+REASONING = {"effort": "low", "exclude": True}
+MAX_TOKENS = 1000
+
+
+def json_schema_format(name: str, schema: dict) -> dict:
+    """OpenRouter structured outputs: the reply must be JSON matching schema."""
+    return {
+        "type": "json_schema",
+        "json_schema": {"name": name, "strict": True, "schema": schema},
+    }
+
+
+RESPONSE_FORMAT = json_schema_format(
+    "salary",
+    {
+        "type": "object",
+        "properties": {
+            "min": {"type": ["number", "null"]},
+            "max": {"type": ["number", "null"]},
+            "period": {"type": ["string", "null"], "enum": ["yearly", "hourly", None]},
+        },
+        "required": ["min", "max", "period"],
+        "additionalProperties": False,
+    },
+)
 
 SYSTEM_PROMPT = """\
 Extract salary information from the following job posting text.
@@ -35,7 +65,7 @@ def extract_salary_with_llm(
     description_text: str,
     api_key: str | None = None,
 ) -> ParsedSalary | None:
-    """Call Claude Haiku to extract salary from unstructured text.
+    """Ask the model to extract salary from unstructured text.
 
     Returns ParsedSalary if the model finds salary info, None otherwise.
     """
@@ -60,8 +90,9 @@ def extract_salary_with_llm(
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": text},
                 ],
-                # The answer is one short JSON object.
-                "max_tokens": 200,
+                "response_format": RESPONSE_FORMAT,
+                "reasoning": REASONING,
+                "max_tokens": MAX_TOKENS,
             },
             timeout=30,
         )
