@@ -14,7 +14,7 @@ from app.ingest.salary_parser import ParsedSalary
 logger = logging.getLogger(__name__)
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-# Meta Muse Ember, shared with the HVAPS fallback (llm_hvaps_extractor.py). On
+# Meta Muse Ember. On
 # Artificial Analysis (snapshot 2026-11-11) it scores 36.0 on the Intelligence
 # Index to Claude Haiku 5.5's 36.5, at the same $0.10 / $0.50 per 1M tokens, but
 # uses about a third of the tokens ($0.14 vs $0.41 per index task) and answers
@@ -67,6 +67,12 @@ def request_json(
     response_format: dict,
     api_key: str,
     what: str,
+    *,
+    model: str = MODEL,
+    reasoning: dict = REASONING,
+    max_tokens: int = MAX_TOKENS,
+    temperature: float | None = 0,
+    timeout: float = 30,
 ) -> dict | None:
     """Ask the model for one JSON object. Returns None on any failure.
 
@@ -75,24 +81,25 @@ def request_json(
     supporting structured outputs.
     """
     body = {
-        "model": MODEL,
+        "model": model,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": text},
         ],
         "response_format": response_format,
-        "reasoning": REASONING,
-        "max_tokens": MAX_TOKENS,
-        # The same listing should get the same answer on every run
-        "temperature": 0,
+        "reasoning": reasoning,
+        "max_tokens": max_tokens,
     }
+    if temperature is not None:
+        # The same listing should get the same answer on every run
+        body["temperature"] = temperature
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     try:
-        resp = httpx.post(OPENROUTER_URL, headers=headers, json=body, timeout=30)
+        resp = httpx.post(OPENROUTER_URL, headers=headers, json=body, timeout=timeout)
         if resp.status_code == 400:
             logger.warning("OpenRouter rejected the %s request (%s); retrying without the JSON schema", what, resp.text[:200])
             body = {k: v for k, v in body.items() if k != "response_format"}
-            resp = httpx.post(OPENROUTER_URL, headers=headers, json=body, timeout=30)
+            resp = httpx.post(OPENROUTER_URL, headers=headers, json=body, timeout=timeout)
         resp.raise_for_status()
         content = resp.json()["choices"][0]["message"]["content"]
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):

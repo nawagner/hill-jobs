@@ -171,17 +171,17 @@ def test_rejected_schema_is_retried_without_it():
     assert "response_format" not in post.call_args_list[1].kwargs["json"]
 
 
-def test_request_uses_muse_ember_with_a_schema_and_low_effort():
+def test_request_uses_gpt_terra_with_a_schema_and_high_effort():
     listing = "MEM-1\nThe office seeks a Scheduler."
     reply = _mock_response({"title": "Scheduler", "office_kind": "anonymous", "office_name": None, "party": None})
     with patch(POST, return_value=reply) as post:
         extract_title_and_office_with_llm(listing, api_key="test-key")
     body = post.call_args.kwargs["json"]
-    assert body["model"] == "meta/muse-ember"
+    assert body["model"] == "openai/gpt-6.1-terra"
     assert body["response_format"]["type"] == "json_schema"
-    assert body["reasoning"] == {"effort": "low", "exclude": True}
-    assert body["max_tokens"] >= 1000
-    assert body["temperature"] == 0
+    assert body["reasoning"] == {"effort": "high", "exclude": True}
+    assert body["max_tokens"] >= 4000
+    assert "temperature" not in body  # GPT-6.1 Terra takes none
 
 
 def test_failures_return_none():
@@ -312,6 +312,25 @@ _REJECTED = [
     ("MEM-1\nA Member seeks an LA; must know House Rules and the budget.", "committee", "Rules"),
     ("MEM-1\nIncoming member from North Carolina seeks a Chief of Staff.", "member_elect", "North Carolina"),
     ("MEM-1\nThe Office of Congressman Smith seeks a Scheduler.", "other", "Office of Congressman Smith"),
+    # Fourth review: member-office phrasings, descriptions, partial titles
+    ("MEM-1\nA Democratic Energy and Commerce Committee Member seeks a Staff Assistant.", "committee", "Energy and Commerce"),
+    ("MEM-1\nA Republican on the House Financial Services Committee seeks an LA.", "committee", "Financial Services"),
+    (
+        "MEM-1\nSenior Republican Member Serving On The Armed Services Committee Seeks Defense Fellow.",
+        "committee",
+        "Armed Services",
+    ),
+    ("MEM-1\nA progressive office seeks an LA.", "other", "A progressive office"),
+    ("MEM-1\nA Freedom Caucus office seeks an LA.", "other", "Freedom Caucus"),
+    ("MEM-1\nA Hispanic Caucus member office seeks an LA.", "other", "Hispanic Caucus"),
+    ("MEM-1\nThe office of Josh Harder seeks an LA.", "other", "Office of Josh Harder"),
+    ("MEM-1\nThe office supporting Jim Jordan seeks an LA.", "member", "Jim Jordan"),
+    (
+        "MEM-1\nThe office of Congressman Jim Jordan, newly elected Judiciary chairman, seeks an LA.",
+        "member_elect",
+        "Jim Jordan",
+    ),
+    ("MEM-1\nAn incoming freshman seeks an LA.", "member_elect", "Incoming Freshman"),
     # A committee mentioned only as a topic, outside the hiring sentence
     (
         "MEM-1\nA Democratic Member of Congress seeks a Legislative Assistant. Experience with issues "
@@ -375,6 +394,11 @@ def test_titles_come_from_right_after_the_hiring_verb():
         title="Staff Assistant", organization=None
     )
     assert _ask(listing, {"title": "Chief of Staff", "office_kind": "anonymous", "office_name": None}) is None
+    deputy = "MEM-1\nThe office seeks a Deputy Chief of Staff."
+    for partial in ("Chief of Staff", "Deputy Chief", "Staff"):
+        assert _ask(deputy, {"title": partial, "office_kind": "anonymous", "office_name": None}) is None
+    whole = _ask(deputy, {"title": "Deputy Chief of Staff", "office_kind": "anonymous", "office_name": None})
+    assert whole == HvapsLlmResult(title="Deputy Chief of Staff", organization=None)
     interns = "MEM-1\nCongresswoman Dina Titus (NV-01) seeks highly motivated Legislative Interns in her D.C.\noffice."
     assert _ask(interns, {"title": "Legislative Intern", "office_kind": "anonymous", "office_name": None}) == HvapsLlmResult(
         title="Legislative Intern", organization=None

@@ -12,8 +12,9 @@ asks the model, then checks its answer before using it:
 - every word of a title must appear in the listing.
 
 Anything that fails a check is dropped, so the parser's answer stands. Uses the
-same OpenRouter key, model and request settings as the salary fallback
-(llm_salary_extractor.py).
+same OpenRouter key as the salary fallback (llm_salary_extractor.py), with a
+stronger model, since a wrong office can also get a real listing skipped as a
+cross-source duplicate.
 """
 
 import logging
@@ -31,6 +32,15 @@ from app.ingest.hvaps_pdf_parser import (
 from app.ingest.llm_salary_extractor import json_schema_format, request_json
 
 logger = logging.getLogger(__name__)
+
+# OpenAI GPT-6.1 Terra at high reasoning effort: 42.4 on Artificial Analysis's
+# Intelligence Index (snapshot 2026-11-11) to Muse Ember's 36.0, for about twice
+# the cost per index task ($0.26 vs $0.14) at $1 / $5 per 1M tokens. This only
+# runs for the few new listings per bulletin the parser can't read: about a cent
+# a call. It takes no temperature setting.
+MODEL = "openai/gpt-6.1-terra"
+REASONING = {"effort": "high", "exclude": True}
+MAX_TOKENS = 4000
 
 # The answer, as a JSON schema the model must follow
 RESPONSE_FORMAT = json_schema_format(
@@ -96,8 +106,9 @@ _HONORIFIC_RE = re.compile(
 # A sentence about a member's office or committee assignments, where a
 # committee name doesn't make the employer that committee's staff
 _MEMBER_OFFICE_CONTEXT_RE = re.compile(
-    r"\b(?:serves on|serving on|sits on|sit on|assignments?|members? of|members? on|"
-    r"ranking member|congressman|congresswoman|congressmember|representative|rep)\b"
+    r"\b(?:serves on|serving on|sits on|sit on|assignments?|members?|"
+    r"congressman|congresswoman|congressmember|representative|rep|"
+    r"(?:democrat|republican|democratic|republican)s?\s+on)\b"
 )
 
 # The hiring sentence: "<office> seeks <title> ...". The model's answer must
@@ -171,7 +182,18 @@ def extract_title_and_office_with_llm(
 
     # The title and office are always in the opening
     text = listing_text[:3000]
-    data = request_json(SYSTEM_PROMPT, text, RESPONSE_FORMAT, api_key, "HVAPS title/office")
+    data = request_json(
+        SYSTEM_PROMPT,
+        text,
+        RESPONSE_FORMAT,
+        api_key,
+        "HVAPS title/office",
+        model=MODEL,
+        reasoning=REASONING,
+        max_tokens=MAX_TOKENS,
+        temperature=None,
+        timeout=90,
+    )
     if data is None:
         return None
 
@@ -212,7 +234,11 @@ def _drop_heading(office: str) -> str:
     "Press Assistant The Energy and Commerce Committee ..." """
     office = office.rsplit(":", 1)[-1]
     m = re.search(r"\b(?:The|An?)\b", office)  # capitalized: where the sentence starts
-    return office[m.start() :] if m else office
+    if not m or re.search(r"\b(?:serv(?:es|ing)|sits?|members?)\s+(?:on|of)\b", office[: m.start()], re.IGNORECASE):
+        # "Senior Republican Member Serving On The Armed Services Committee
+        # Seeks ...": a Title Case sentence, not a heading
+        return office
+    return office[m.start() :]
 
 
 def _checked_title(title: object, listing_text: str) -> str | None:
@@ -222,7 +248,15 @@ def _checked_title(title: object, listing_text: str) -> str | None:
     if not 3 <= len(title) <= 100 or title == UNKNOWN_TITLE:
         return None
     hiring = _hiring_sentence(listing_text)
-    return title if hiring and _phrase_in(title, hiring[1]) else None
+    if not hiring or not _phrase_in(title, hiring[1]):
+        return None
+    # The whole title, not part of it: "Chief of Staff" from "a Deputy Chief
+    # of Staff" drops the rank. Every capitalized word there must be in it.
+    def stems(text: str) -> set[str]:  # "Interns" for "Intern"
+        return {w.rstrip("s") for w in _fold_words(text)} - {""}
+
+    capitalized = " ".join(re.findall(r"\b[A-Z][\w’'-]*", hiring[1]))
+    return title if stems(capitalized) <= stems(title) else None
 
 
 def _identifying_words(name: str) -> list[str]:
@@ -256,9 +290,14 @@ def _checked_organization(data: dict, listing_text: str) -> str | None:
         member = find_member(f"Rep. {_HONORIFIC_RE.sub('', name)}")
         if member is None or not named_in_text(member, office):
             return None
-        last = _fold_words(member.name)[-1]
+        canonical = _fold_words(member.name)
+        last = canonical[-1]
+        # Room for as many given names as the member has: "Joe" for Rep. Joseph
+        # D. Morelle, "Mary Gay" for Rep. Mary Gay Scanlon, but not "supporting
+        # Jim" in "The office supporting Jim Jordan"
+        given = max(1, len([w for w in canonical[1:-1] if len(w) > 1]))
         leads = any(
-            _leads_office(m.start(), folded_office, names_before=2)
+            _leads_office(m.start(), folded_office, names_before=given)
             for m in re.finditer(rf"\b{re.escape(last)}\b", folded_office)
         )
         return member.name if leads else None
@@ -269,8 +308,9 @@ def _checked_organization(data: dict, listing_text: str) -> str | None:
         if (
             len(_identifying_words(name)) >= 2
             and not _NOT_AN_OFFICE_RE.search(name)
-            and re.search(r"\belect\b|\bincoming\b|newly elected", folded_office)
+            and not find_member(f"Rep. {name}")  # a sitting member isn't one
             and _phrase_leads(name, office)
+            and _elect_names(name, office)
         ):
             return f"Rep.-elect {name}"
         return None
@@ -297,9 +337,37 @@ def _checked_organization(data: dict, listing_text: str) -> str | None:
             and not _MEMBER_OFFICE_CONTEXT_RE.search(folded_office)
             and _identifying_words(name)
             and _phrase_leads(name, office)
+            and not _describes_an_office(name, folded_office)
         ):
             return name
     return None
+
+
+def _elect_names(name: str, office: str) -> bool:
+    """The office part names this person, capitalized, as a member-elect:
+    "Congressman-elect Adrian Boafo", "Incoming Congresswoman Jane Roe",
+    "Adrian Boafo (Rep.-elect, MD-04)"."""
+    words = [re.escape(w) for w in re.findall(r"[\w’'.-]+", name)]
+    if not words or not all(w[:1].isupper() for w in re.findall(r"[\w’'.-]+", name)):
+        return False
+    proper = r"\s+".join(words)
+    elect = r"(?:-?elect\b|incoming\b|newly\s+elected\b)"
+    before = rf"{elect}(?:\W+\w+){{0,2}}?\W+{proper}"
+    after = rf"{proper}(?:['’]s)?\W+(?:\w+\W+){{0,2}}?{elect}"
+    return bool(re.search(before, office, re.IGNORECASE) or re.search(after, office))
+
+
+def _describes_an_office(name: str, folded_office: str) -> bool:
+    """The name describes some office rather than naming one: "A progressive
+    office", "A Freedom Caucus office", "The office of Josh Harder"."""
+    tokens = _fold_words(name)
+    if tokens[-1] == "office":
+        return True
+    pattern = r"\b" + r"\s+".join(map(re.escape, tokens)) + r"\s+(?:offices?|members?)\b"
+    if re.search(pattern, folded_office):
+        return True
+    m = re.match(r"(?:the\s+)?office\s+of\s+(?:the\s+)?(.+)", " ".join(tokens))
+    return bool(m and find_member(f"Rep. {m.group(1)}"))
 
 
 def _committee_staff_named(org: str, office: str) -> bool:
