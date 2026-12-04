@@ -42,7 +42,7 @@ RESPONSE_FORMAT = json_schema_format(
         "properties": {
             "min": {"type": ["number", "null"]},
             "max": {"type": ["number", "null"]},
-            "period": {"type": ["string", "null"], "enum": ["yearly", "hourly", None]},
+            "period": {"anyOf": [{"type": "string", "enum": ["yearly", "hourly"]}, {"type": "null"}]},
         },
         "required": ["min", "max", "period"],
         "additionalProperties": False,
@@ -61,6 +61,60 @@ If no salary information is found, return {"min": null, "max": null, "period": n
 Return ONLY the JSON object, no other text."""
 
 
+def request_json(
+    system_prompt: str,
+    text: str,
+    response_format: dict,
+    api_key: str,
+    what: str,
+) -> dict | None:
+    """Ask the model for one JSON object. Returns None on any failure.
+
+    If OpenRouter rejects the JSON schema (HTTP 400), asks once more without it:
+    the prompt asks for JSON too, so the fallback still works if a provider stops
+    supporting structured outputs.
+    """
+    body = {
+        "model": MODEL,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": text},
+        ],
+        "response_format": response_format,
+        "reasoning": REASONING,
+        "max_tokens": MAX_TOKENS,
+        # The same listing should get the same answer on every run
+        "temperature": 0,
+    }
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    try:
+        resp = httpx.post(OPENROUTER_URL, headers=headers, json=body, timeout=30)
+        if resp.status_code == 400:
+            logger.warning("OpenRouter rejected the %s request (%s); retrying without the JSON schema", what, resp.text[:200])
+            body = {k: v for k, v in body.items() if k != "response_format"}
+            resp = httpx.post(OPENROUTER_URL, headers=headers, json=body, timeout=30)
+        resp.raise_for_status()
+        content = resp.json()["choices"][0]["message"]["content"]
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+        logger.warning("OpenRouter %s call failed", what, exc_info=True)
+        return None
+    if not isinstance(content, str):
+        # No answer: reasoning used up the tokens, or the model refused
+        logger.warning("OpenRouter %s call returned no content", what)
+        return None
+
+    content = content.strip()
+    if content.startswith("```"):
+        content = content.split("\n", 1)[1] if "\n" in content else content[3:]
+        content = content.rsplit("```", 1)[0]
+    try:
+        data = json.loads(content.strip())
+    except json.JSONDecodeError:
+        logger.warning("Unparseable %s response: %s", what, content[:200])
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def extract_salary_with_llm(
     description_text: str,
     api_key: str | None = None,
@@ -77,40 +131,8 @@ def extract_salary_with_llm(
     # Truncate very long descriptions to save tokens
     text = description_text[:4000] if len(description_text) > 4000 else description_text
 
-    try:
-        resp = httpx.post(
-            OPENROUTER_URL,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": MODEL,
-                "messages": [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": text},
-                ],
-                "response_format": RESPONSE_FORMAT,
-                "reasoning": REASONING,
-                "max_tokens": MAX_TOKENS,
-            },
-            timeout=30,
-        )
-        resp.raise_for_status()
-    except httpx.HTTPError:
-        logger.exception("OpenRouter API call failed")
-        return None
-
-    try:
-        content = resp.json()["choices"][0]["message"]["content"]
-        # Strip markdown code fences if present
-        content = content.strip()
-        if content.startswith("```"):
-            content = content.split("\n", 1)[1] if "\n" in content else content[3:]
-            content = content.rsplit("```", 1)[0]
-        data = json.loads(content.strip())
-    except (KeyError, IndexError, json.JSONDecodeError):
-        logger.warning("Failed to parse LLM salary response: %s", content[:200] if 'content' in dir() else "no content")
+    data = request_json(SYSTEM_PROMPT, text, RESPONSE_FORMAT, api_key, "salary")
+    if data is None:
         return None
 
     min_val = data.get("min")

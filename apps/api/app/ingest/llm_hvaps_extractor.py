@@ -16,13 +16,10 @@ same OpenRouter key, model and request settings as the salary fallback
 (llm_salary_extractor.py).
 """
 
-import json
 import logging
 import os
 import re
 from dataclasses import dataclass
-
-import httpx
 
 from app.data.members import find_member
 from app.ingest.hvaps_pdf_parser import (
@@ -30,13 +27,7 @@ from app.ingest.hvaps_pdf_parser import (
     UNKNOWN_TITLE,
     _known_committee,
 )
-from app.ingest.llm_salary_extractor import (
-    MAX_TOKENS,
-    MODEL,
-    OPENROUTER_URL,
-    REASONING,
-    json_schema_format,
-)
+from app.ingest.llm_salary_extractor import json_schema_format, request_json
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +43,7 @@ RESPONSE_FORMAT = json_schema_format(
                 "enum": ["member", "member_elect", "committee", "other", "anonymous"],
             },
             "office_name": {"type": ["string", "null"]},
-            "party": {"type": ["string", "null"], "enum": ["D", "R", None]},
+            "party": {"anyOf": [{"type": "string", "enum": ["D", "R"]}, {"type": "null"}]},
         },
         "required": ["title", "office_kind", "office_name", "party"],
         "additionalProperties": False,
@@ -85,6 +76,27 @@ Return ONLY the JSON object, no other text."""
 # Words a name or title may contain that needn't appear in the listing verbatim
 _IGNORABLE_WORDS = {"rep", "rep.-elect", "of", "the", "and", "on", "for", "a", "an", "committee", "house"}
 
+# Words that don't identify an office by themselves: "Democratic Member",
+# "Congress" and "California" name no one
+_GENERIC_OFFICE_WORDS = {
+    "member", "members", "office", "offices", "congress", "congressional",
+    "democrat", "democrats", "democratic", "republican", "republicans",
+    "representative", "representatives", "u.s", "us", "united", "states",
+    "staff", "team", "majority", "minority", "joint", "subcommittee", "full",
+}
+
+# "Representative Josh Harder", "Congresswoman-elect ..."
+_HONORIFIC_RE = re.compile(
+    r"^(?:(?:rep(?:resentative)?|congress(?:man|woman|member)|del(?:egate)?|resident\s+commissioner)"
+    r"\.?(?:-elect)?\s+)+",
+    re.IGNORECASE,
+)
+_NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv"}
+
+# A member's office that "serves on the Energy and Commerce Committee" is not
+# that committee's staff
+_SERVES_ON_RE = re.compile(r"\b(?:serv(?:es|ing)\s+on|sits?\s+on|members?\s+of)\b", re.IGNORECASE)
+
 
 @dataclass
 class HvapsLlmResult:
@@ -104,40 +116,8 @@ def extract_title_and_office_with_llm(
 
     # The title and office are always in the opening
     text = listing_text[:3000]
-    try:
-        resp = httpx.post(
-            OPENROUTER_URL,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": MODEL,
-                "messages": [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": text},
-                ],
-                "response_format": RESPONSE_FORMAT,
-                "reasoning": REASONING,
-                "max_tokens": MAX_TOKENS,
-            },
-            timeout=30,
-        )
-        resp.raise_for_status()
-        content = resp.json()["choices"][0]["message"]["content"].strip()
-    except (httpx.HTTPError, KeyError, IndexError, ValueError):
-        logger.exception("OpenRouter call for HVAPS title/office failed")
-        return None
-
-    if content.startswith("```"):
-        content = content.split("\n", 1)[1] if "\n" in content else content[3:]
-        content = content.rsplit("```", 1)[0]
-    try:
-        data = json.loads(content.strip())
-    except json.JSONDecodeError:
-        logger.warning("Unparseable LLM HVAPS response: %s", content[:200])
-        return None
-    if not isinstance(data, dict):
+    data = request_json(SYSTEM_PROMPT, text, RESPONSE_FORMAT, api_key, "HVAPS title/office")
+    if data is None:
         return None
 
     title = _checked_title(data.get("title"), listing_text)
@@ -172,6 +152,18 @@ def _checked_title(title: object, listing_text: str) -> str | None:
     return title if _all_words_in(title, listing_text) else None
 
 
+def _identifying_words(name: str) -> list[str]:
+    return [
+        w for w in _words(name.replace("/", " "))
+        if w not in _IGNORABLE_WORDS and w not in _GENERIC_OFFICE_WORDS
+    ]
+
+
+def _last_name(name: str) -> str | None:
+    words = [w for w in _words(_HONORIFIC_RE.sub("", name)) if w not in _NAME_SUFFIXES]
+    return words[-1] if words else None
+
+
 def _checked_organization(data: dict, listing_text: str) -> str | None:
     kind = data.get("office_kind")
     name = data.get("office_name")
@@ -181,28 +173,56 @@ def _checked_organization(data: dict, listing_text: str) -> str | None:
     name = re.sub(r"\s+", " ", name).strip(" .,;:")
 
     if kind == "member":
+        name = _HONORIFIC_RE.sub("", name)
         member = find_member(f"Rep. {name}")
         if member:
-            return member.name
-        # Not in the member list: only trust a name the listing spells out
-        return f"Rep. {name}" if _all_words_in(name, listing_text) else None
+            # The listing must at least give the member's last name: many
+            # listings don't name the office, and a guessed member would also
+            # match the wrong office's Domewatch listing as a duplicate
+            last = _last_name(member.name)
+            return member.name if last and _all_words_in(last, listing_text) else None
+        # Not in the member list: only trust a full name the listing spells out
+        if len(_identifying_words(name)) >= 2 and _all_words_in(name, listing_text):
+            return f"Rep. {name}"
+        return None
 
     if kind == "member_elect":
-        return f"Rep.-elect {name}" if _all_words_in(name, listing_text) else None
+        name = _HONORIFIC_RE.sub("", name)
+        if len(_identifying_words(name)) >= 2 and _all_words_in(name, listing_text):
+            return f"Rep.-elect {name}"
+        return None
 
     if kind == "committee":
         words = name.replace("&", "and").replace("’", "'").split()
         org = _known_committee(words) or _known_committee(["Joint", *words])
         if org is None:
             return None
-        if party in ("D", "R") and not org.startswith("Joint"):
-            org += " - Democrats" if party == "D" else " - Republicans"
+        # The committee's own words must be in the listing ("Ways and Means"),
+        # and not only as a committee a member's office serves on
+        distinctive = _identifying_words(org)
+        if not distinctive or not _all_words_in(" ".join(distinctive), listing_text):
+            return None
+        if _serves_on(distinctive[0], listing_text):
+            return None
+        if not org.startswith("Joint"):
+            if party == "D" and re.search(r"\bDemocrat(?:s|ic)?\b", listing_text):
+                org += " - Democrats"
+            elif party == "R" and re.search(r"\bRepublicans?\b", listing_text):
+                org += " - Republicans"
         return org
 
     if kind == "other":
-        if len(name) <= 80 and _all_words_in(name, listing_text):
+        if len(name) <= 80 and len(_identifying_words(name)) >= 2 and _all_words_in(name, listing_text):
             return name
     return None
+
+
+def _serves_on(committee_word: str, listing_text: str) -> bool:
+    """The listing says the office serves on (or is a member of) this committee."""
+    for m in _SERVES_ON_RE.finditer(listing_text):
+        if committee_word in _words(listing_text[m.end() : m.end() + 60]):
+            return True
+    return False
 
 
 def needs_llm(title: str, organization: str) -> bool:

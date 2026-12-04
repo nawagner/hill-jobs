@@ -10,7 +10,7 @@ from app.ingest.upsert_jobs import upsert_jobs
 from app.models.jobs import Job
 from app.schemas.ingest import SourceJob
 
-POST = "app.ingest.llm_hvaps_extractor.httpx.post"
+POST = "app.ingest.llm_salary_extractor.httpx.post"
 
 
 def _mock_response(payload: dict | str, status_code: int = 200) -> httpx.Response:
@@ -49,7 +49,7 @@ def test_member_elect_must_be_named_in_the_listing():
 
 
 def test_committee_must_be_a_known_committee():
-    listing = "MEM-1\nThe E&C Democrats are hiring a Law Clerk for the full Committee."
+    listing = "MEM-1\nThe Energy and Commerce Democrats are hiring a Law Clerk for the full Committee."
     result = _ask(
         listing,
         {"title": "Law Clerk", "office_kind": "committee", "office_name": "Energy and Commerce", "party": "D"},
@@ -95,6 +95,82 @@ def test_code_fenced_json_is_accepted():
     assert _ask(listing, fenced) == HvapsLlmResult(title="Scheduler", organization=None)
 
 
+def test_sitting_member_must_be_named_in_the_listing():
+    listing = "MEM-1\nA Democratic Member of Congress from California seeks a Legislative Assistant."
+    guessed = _ask(
+        listing,
+        {"title": "Legislative Assistant", "office_kind": "member", "office_name": "Josh Harder", "party": "D"},
+    )
+    assert guessed == HvapsLlmResult(title="Legislative Assistant", organization=None)
+
+
+def test_honorifics_are_stripped_from_names():
+    listing = "MEM-1\nCongressman Harder's team seeks a Scheduler."
+    result = _ask(listing, {"title": "Scheduler", "office_kind": "member", "office_name": "Representative Josh Harder"})
+    assert result == HvapsLlmResult(title="Scheduler", organization="Rep. Josh Harder")
+
+    elect = "MEM-1\nIncoming Congressman Adrian Boafo seeks a Scheduler."
+    result = _ask(elect, {"title": None, "office_kind": "member_elect", "office_name": "Rep.-elect Adrian Boafo"})
+    assert result == HvapsLlmResult(title=None, organization="Rep.-elect Adrian Boafo")
+
+
+def test_committee_and_party_must_be_in_the_listing():
+    anonymous = "MEM-1\nA Democratic Member of Congress from California seeks a Legislative Assistant."
+    for name in ("Ways and Means", "Taxation"):
+        assert _ask(anonymous, {"title": None, "office_kind": "committee", "office_name": name, "party": "R"}) is None
+
+    no_party = "MEM-1\nThe Ways and Means Committee seeks a Tax Counsel."
+    result = _ask(no_party, {"title": None, "office_kind": "committee", "office_name": "Ways and Means", "party": "R"})
+    assert result == HvapsLlmResult(title=None, organization="House Ways and Means Committee")
+
+
+def test_member_office_serving_on_a_committee_is_not_committee_staff():
+    listing = "MEM-1\nA Member who serves on the Energy and Commerce Committee seeks a Legislative Assistant."
+    result = _ask(
+        listing,
+        {"title": None, "office_kind": "committee", "office_name": "Energy and Commerce", "party": "D"},
+    )
+    assert result is None
+
+
+def test_generic_office_names_are_rejected():
+    listing = "MEM-1\nA Democratic Member of Congress from California seeks a Legislative Assistant."
+    for kind, name in (("other", "Democratic Member"), ("other", "Congress"), ("member_elect", "California")):
+        assert _ask(listing, {"title": None, "office_kind": kind, "office_name": name}) is None
+
+
+def test_missing_content_returns_none():
+    listing = "MEM-1\nThe office seeks a Scheduler."
+    reply = httpx.Response(
+        200,
+        json={"choices": [{"message": {"content": None}}]},
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+    )
+    with patch(POST, return_value=reply):
+        assert extract_title_and_office_with_llm(listing, api_key="test-key") is None
+    error = httpx.Response(
+        200,
+        json={"error": {"message": "provider error"}},
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+    )
+    with patch(POST, return_value=error):
+        assert extract_title_and_office_with_llm(listing, api_key="test-key") is None
+
+
+def test_rejected_schema_is_retried_without_it():
+    listing = "MEM-1\nThe office seeks a Scheduler."
+    rejected = httpx.Response(
+        400, json={"error": {"message": "bad schema"}},
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+    )
+    ok = _mock_response({"title": "Scheduler", "office_kind": "anonymous", "office_name": None, "party": None})
+    with patch(POST, side_effect=[rejected, ok]) as post:
+        result = extract_title_and_office_with_llm(listing, api_key="test-key")
+    assert result == HvapsLlmResult(title="Scheduler", organization=None)
+    assert "response_format" in post.call_args_list[0].kwargs["json"]
+    assert "response_format" not in post.call_args_list[1].kwargs["json"]
+
+
 def test_request_uses_muse_ember_with_a_schema_and_low_effort():
     listing = "MEM-1\nThe office seeks a Scheduler."
     reply = _mock_response({"title": "Scheduler", "office_kind": "anonymous", "office_name": None, "party": None})
@@ -105,6 +181,7 @@ def test_request_uses_muse_ember_with_a_schema_and_low_effort():
     assert body["response_format"]["type"] == "json_schema"
     assert body["reasoning"] == {"effort": "low", "exclude": True}
     assert body["max_tokens"] >= 1000
+    assert body["temperature"] == 0
 
 
 def test_failures_return_none():
@@ -198,3 +275,11 @@ def test_partial_answer_fills_only_what_fell_back(db_session):
     job = db_session.query(Job).one()
     assert job.title == "Scheduler"
     assert job.source_organization == "Rep. Josh Harder"
+
+
+def test_same_listing_twice_in_one_run_asks_once(db_session):
+    # The adapter re-reads recent bulletins, so a listing can repeat in one run
+    jobs = [_hvaps_job(), _hvaps_job(source_job_id="MEM-900-26b", raw_payload={})]
+    with patch(LLM, return_value=None) as llm:
+        upsert_jobs(db_session, jobs, datetime.now(timezone.utc))
+    llm.assert_called_once()

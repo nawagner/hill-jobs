@@ -99,3 +99,15 @@ def test_request_uses_muse_ember_with_a_schema_and_low_effort():
     assert body["response_format"]["json_schema"]["schema"]["required"] == ["min", "max", "period"]
     assert body["reasoning"] == {"effort": "low", "exclude": True}
     assert body["max_tokens"] >= 1000
+
+
+def test_missing_content_or_non_object_returns_none():
+    none_content = httpx.Response(
+        200,
+        json={"choices": [{"message": {"content": None}}]},
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+    )
+    with patch("app.ingest.llm_salary_extractor.httpx.post", return_value=none_content):
+        assert extract_salary_with_llm("some text", api_key="test-key") is None
+    with patch("app.ingest.llm_salary_extractor.httpx.post", return_value=_mock_response("[60000]")):
+        assert extract_salary_with_llm("some text", api_key="test-key") is None
