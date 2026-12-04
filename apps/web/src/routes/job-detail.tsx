@@ -4,6 +4,7 @@ import type { JobDetail as JobDetailType } from "../lib/api";
 import { getJob, formatDate, formatRoleKind, formatSalary, getEmployerDisplay } from "../lib/api";
 import { StatusBadge } from "../components/status-badge";
 import { CapitolLoader } from "../components/capitol-art";
+import { buildJobPosting } from "../lib/job-posting";
 
 export function JobDetail() {
   const { slug } = useParams<{ slug: string }>();
@@ -23,37 +24,8 @@ export function JobDetail() {
   useEffect(() => {
     if (!job) return;
     const { employer: org } = getEmployerDisplay(job);
-    const jsonLd: Record<string, unknown> = {
-      "@context": "https://schema.org",
-      "@type": "JobPosting",
-      title: job.title,
-      datePosted: job.posted_at || undefined,
-      description: job.description_text,
-      url: job.source_url,
-      hiringOrganization: {
-        "@type": "Organization",
-        name: org,
-      },
-    };
-    if (job.location_text) {
-      jsonLd.jobLocation = {
-        "@type": "Place",
-        address: { "@type": "PostalAddress", addressLocality: job.location_text },
-      };
-    }
-    if (job.salary_min != null || job.salary_max != null) {
-      const unit = job.salary_period === "hourly" ? "HOUR" : "YEAR";
-      jsonLd.baseSalary = {
-        "@type": "MonetaryAmount",
-        currency: "USD",
-        value: {
-          "@type": "QuantitativeValue",
-          minValue: job.salary_min,
-          maxValue: job.salary_max,
-          unitText: unit,
-        },
-      };
-    }
+    const jsonLd = buildJobPosting(job, org);
+    if (!jsonLd) return;
     const script = document.createElement("script");
     script.type = "application/ld+json";
     script.textContent = JSON.stringify(jsonLd);

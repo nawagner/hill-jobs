@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-04
+
+- Fix the Job Postings structured data Search Console flagged (missing `jobLocation` and `datePosted`, which kept job pages out of Google's job search). On the 439 open jobs, 420 now get complete JobPosting markup; the rest get none rather than invalid markup
+  - Domewatch: its feed leaves `jobLocation` empty on almost every job, so the adapter reads the location from the posting: a district job (by title, or a posting that only mentions a district office) is in the member's state; a posting naming Washington, D.C., or committee, caucus or leadership staff, is in Washington, DC; anything else stays unknown
+  - The jobs API returns `first_seen_at`, and the job page uses it for `datePosted` when the source gives no posting date (HVAPS, CSOD)
+  - The markup (`apps/web/src/lib/job-posting.ts`) splits the location into city, state and country (several places for "Austin, Dallas, or Houston, Texas"; telecommute for remote jobs), adds `validThrough` and `employmentType` where known, drops null salary bounds, uses the HTML description, and is left off closed jobs and jobs with no known location or date
+
 ## 2026-12-03
 
 - HVAPS: when the parser can't find a new listing's title or office ("Unknown Position", "U.S. House of Representatives"), ask OpenAI's GPT-6.1 Terra at high reasoning effort via OpenRouter (`app/ingest/llm_hvaps_extractor.py`; about a cent a call). `scripts/eval_hvaps_llm.py` measures it on the fixture listings. The answer is used only if it comes from the listing's hiring sentence ("<office> seeks <title> ..."): the office must be that sentence's subject (a sitting member named by first and last name, or by a title and a last name no other member shares; a known House or joint committee; a member-elect's full name; or a caucus, coalition, leadership or support office), and the title must come right after the verb. Anything else is dropped and the parser's fallback stays. Only new listings are sent, once per run; an existing listing keeps the answer it already has across the daily re-ingest

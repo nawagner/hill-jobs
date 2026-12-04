@@ -14,6 +14,8 @@ export interface JobListItem {
   salary_max: number | null;
   salary_period: string | null;
   posted_at: string | null;
+  /** When Hill Jobs first saw the listing; stands in where the source gives no posting date. */
+  first_seen_at?: string | null;
   closing_at: string | null;
   member_committees: string[] | null;
 }

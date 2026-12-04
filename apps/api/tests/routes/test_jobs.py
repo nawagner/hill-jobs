@@ -479,3 +479,31 @@ def test_sitemap_jobs_lists_only_jobs_that_are_not_closed(test_client, db_sessio
     slugs = [item["slug"] for item in items]
     assert slugs == ["loc-201", "senate-101", "senate-102"]
     assert all("updated_at" in item for item in items)
+
+
+def test_job_detail_includes_first_seen_at(test_client, db_session):
+    # HVAPS and CSOD give no posting date; the page falls back to first seen
+    seen = datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc)
+    db_session.add(
+        Job(
+            slug="hvaps-1",
+            title="Scheduler",
+            source_organization="Rep. Josh Harder",
+            source_system="house-hvaps",
+            source_job_id="MEM-1-26",
+            source_url="https://example.com/hvaps",
+            status="open",
+            role_kind="operations",
+            description_html="<p>Scheduler</p>",
+            description_text="Scheduler",
+            search_document="Scheduler",
+            posted_at=None,
+            first_seen_at=seen,
+        )
+    )
+    db_session.commit()
+    data = test_client.get("/api/jobs/hvaps-1").json()
+    assert data["posted_at"] is None
+    assert data["first_seen_at"].startswith("2026-12-03T10:00:00")
+    listed = test_client.get("/api/jobs").json()["items"]
+    assert [j["first_seen_at"] for j in listed if j["slug"] == "hvaps-1"][0].startswith("2026-12-03")

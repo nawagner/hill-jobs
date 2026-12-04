@@ -18,6 +18,9 @@ class JobListItem(BaseModel):
     salary_max: float | None = None
     salary_period: str | None = None
     posted_at: datetime | None = None
+    # When Hill Jobs first saw the listing; stands in for posted_at where the
+    # source gives no date (HVAPS, CSOD)
+    first_seen_at: datetime | None = None
     closing_at: datetime | None = None
     member_committees: list[str] | None = None
 
