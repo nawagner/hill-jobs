@@ -63,8 +63,23 @@ describe("JobDetail", () => {
     expect(data.title).toBe("Legislative Analyst");
     expect(data.datePosted).toBe("2026-03-01T00:00:00");
     expect(data.hiringOrganization.name).toBe("U.S. Senate");
-    expect(data.jobLocation.address.addressLocality).toBe("Washington, DC");
+    expect(data.jobLocation.address).toEqual({
+      "@type": "PostalAddress",
+      addressLocality: "Washington",
+      addressRegion: "DC",
+      addressCountry: "US",
+    });
+    expect(data.validThrough).toBe("2026-04-01T00:00:00");
+    expect(data.employmentType).toBe("FULL_TIME");
     expect(data.url).toBe("https://careers.senate.gov/jobs/123");
+  });
+
+  it("leaves the markup off when the location is unknown", async () => {
+    renderWithRoute({ ...mockJob, location_text: null as unknown as string });
+    await waitFor(() => {
+      expect(screen.getByText("Legislative Analyst")).toBeInTheDocument();
+    });
+    expect(document.querySelector('script[type="application/ld+json"]')).toBeNull();
   });
 
   it("sets page title to include job title and employer", async () => {

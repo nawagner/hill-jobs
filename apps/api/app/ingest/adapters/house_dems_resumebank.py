@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 import httpx
 from bs4 import BeautifulSoup
 
+from app.data.members import find_member
+from app.data.states import STATE_NAMES
 from app.schemas.ingest import SourceJob
 
 logger = logging.getLogger(__name__)
@@ -56,7 +58,10 @@ def _parse_job(item: dict) -> SourceJob:
         title=item["title"],
         description_html=desc_html,
         description_text=desc_text,
-        location_text=_parse_location(item.get("jobLocation", {})),
+        location_text=(
+            _parse_location(item.get("jobLocation") or {})
+            or infer_location(item["title"], desc_text, org)
+        ),
         employment_type=_normalize_employment_type(item.get("employmentType")),
         posted_at=_parse_datetime(item.get("createdAt")),
         closing_at=_parse_datetime(item.get("validThrough")),
@@ -138,6 +143,82 @@ def _parse_location(loc: dict) -> str | None:
     if city and region:
         return f"{city}, {region}"
     return city or region or None
+
+
+# The feed almost never fills jobLocation, so read it from the posting. Only
+# what the posting says about the position's own office counts: "for her
+# Washington, D.C. office", "based in the district office". A passing mention
+# ("occasional travel to Washington, D.C.", "coordinate with the district
+# office") says nothing about where the job is.
+_POSSESSIVE = r"(?:(?:his|her|their|the|our|its)\s+)?(?:(?:Congress\w*|Representative|Rep\.?)['’]s?\s+)?"
+_DC_OFFICE_RE = re.compile(
+    r"\bWashington,?\s*D\.?\s?C\.?,?\s+(?:office|offices|team|staff|internship)\b"
+    # Bare "DC" only before "office": "DC-based events" and "DC staff" are
+    # about the office's work, not where this position sits
+    r"|\b(?:the|his|her|their|our)\s+D\.?C\.?\s+office\b"
+    rf"|\bbased\s+(?:in|out\s+of)\s+{_POSSESSIVE}Washington,?\s*D\.?\s?C\b"
+    r"|\bCapitol\s+Hill\s+office\b",
+    re.IGNORECASE,
+)
+_DISTRICT_OFFICE_RE = re.compile(
+    rf"\b(?:for|in|join|based\s+(?:in|out\s+of)|work(?:s|ing)?\s+(?:in|at|out\s+of))\s+(?:one\s+of\s+)?{_POSSESSIVE}"
+    # An optional "Ontario, California" before it: capitalized place names
+    # only, so "in coordination with the district office" doesn't match
+    r"(?-i:(?:[A-Z][\w.]*(?:\s+[A-Z][\w.]*){0,2},?\s+(?:[A-Z]{2}|[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+)?)"
+    r"district\s+offices?\b"
+    r"|(?:^\s*|\b(?:a|an|is|position|role)\s+)district[\s-]based\b",
+    re.IGNORECASE,
+)
+_DISTRICT_TITLE_RE = re.compile(r"\b(?:district|field|caseworker|case\s*worker|regional)\b", re.IGNORECASE)
+# Committee, caucus and leadership staff work in Washington
+_DC_EMPLOYER_RE = re.compile(
+    r"\b(?:committee|subcommittee|caucus|coalition|conference|task\s+force|leader|whip|speaker)\b",
+    re.IGNORECASE,
+)
+_DISTRICT_CODE_RE = re.compile(r"\b([A-Z]{2})-(?:\d{1,2}|AL)\b")
+_STATE_BY_NAME = {name.lower(): code for code, name in STATE_NAMES.items()}
+# "Washington" alone is ambiguous with D.C., so it isn't matched by name
+_STATE_NAME_RE = re.compile(
+    r"\b(" + "|".join(sorted((re.escape(n) for n in STATE_NAMES.values() if n != "Washington"), key=len, reverse=True)) + r")\b"
+)
+
+
+def infer_location(title: str, description: str, org: str) -> str | None:
+    """Where the job is, from what the posting says about the position's office.
+
+    A district title ("District Director", "Field Representative") or a
+    posting for the member's district office is in the member's state; a
+    posting for the Washington, D.C. office, or committee, caucus or
+    leadership staff, is in Washington, DC. Anything else stays unknown.
+    """
+    if _DISTRICT_TITLE_RE.search(title):
+        return _state_name(description, org)
+    if _DC_OFFICE_RE.search(description):
+        return "Washington, DC"
+    if _DISTRICT_OFFICE_RE.search(description):
+        return _state_name(description, org)
+    if _DC_EMPLOYER_RE.search(org):
+        return "Washington, DC"
+    return None
+
+
+def _state_name(description: str, org: str) -> str | None:
+    state = _member_state(description, org)
+    return STATE_NAMES[state] if state else None
+
+
+def _member_state(description: str, org: str) -> str | None:
+    """The hiring member's state: "(NV-02)", the member list, or "Massachusetts
+    Democratic Congressman-elect seeks ..." """
+    m = _DISTRICT_CODE_RE.search(description)
+    if m and m.group(1) in STATE_NAMES:
+        return m.group(1)
+    member = find_member(org) if org.startswith("Rep.") else None
+    if member:
+        return member.state
+    first_sentence = re.split(r"(?<=[a-z]{3})\.\s", description, maxsplit=1)[0]
+    m = _STATE_NAME_RE.search(first_sentence)
+    return _STATE_BY_NAME[m.group(1).lower()] if m else None
 
 
 def _normalize_employment_type(value: str | None) -> str | None:
