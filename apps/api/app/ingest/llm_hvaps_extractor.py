@@ -287,6 +287,10 @@ def _checked_organization(data: dict, listing_text: str) -> str | None:
         # member's own office: leave that to the committee check
         if re.search(r"\b(?:committee|subcommittee|caucus|conference)\b", folded_office):
             return None
+        # Nor is a leader's or chair's: "The Office of Speaker Mike Johnson",
+        # "Whip Steve Scalise", "Chairman Jim Jordan" hire for those offices
+        if re.search(r"\b(?:leader|whip|speaker|chair|chairman|chairwoman|ranking)\b", folded_office):
+            return None
         member = find_member(f"Rep. {_HONORIFIC_RE.sub('', name)}")
         if member is None or not named_in_text(member, office):
             return None

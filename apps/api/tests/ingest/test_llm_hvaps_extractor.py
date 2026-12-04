@@ -325,6 +325,11 @@ _REJECTED = [
     ("MEM-1\nA Hispanic Caucus member office seeks an LA.", "other", "Hispanic Caucus"),
     ("MEM-1\nThe office of Josh Harder seeks an LA.", "other", "Office of Josh Harder"),
     ("MEM-1\nThe office supporting Jim Jordan seeks an LA.", "member", "Jim Jordan"),
+    # A leader's or chair's office is not their personal office
+    ("MEM-1\nThe Office of Speaker Mike Johnson seeks a Floor Assistant.", "member", "Mike Johnson"),
+    ("MEM-1\nThe Office of Democratic Leader Hakeem Jeffries seeks a Floor Assistant.", "member", "Hakeem Jeffries"),
+    ("MEM-1\nWhip Steve Scalise seeks a Floor Assistant.", "member", "Steve Scalise"),
+    ("MEM-1\nChairman Jim Jordan seeks an experienced Counsel.", "member", "Jim Jordan"),
     (
         "MEM-1\nThe office of Congressman Jim Jordan, newly elected Judiciary chairman, seeks an LA.",
         "member_elect",

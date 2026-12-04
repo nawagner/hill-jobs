@@ -14,6 +14,7 @@ Costs about a cent a listing with the default model.
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -24,6 +25,12 @@ from app.ingest import llm_hvaps_extractor  # noqa: E402
 from app.ingest.hvaps_pdf_parser import GENERIC_ORGANIZATION, UNKNOWN_TITLE  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "hvaps"
+
+
+def _same_title(got: str, expected: str) -> bool:
+    """The same title, allowing the term the parser adds ("Spring 2027 ...") and a plural."""
+    term = r"(?:(?:spring|summer|fall|winter)\s+\d{4}\s+)?"
+    return re.fullmatch(term + re.escape(got.lower().rstrip("s")) + r"s?", expected.lower()) is not None
 
 
 def _same_office(got: str, expected: str) -> bool:
@@ -48,7 +55,7 @@ def main() -> int:
         listings.extend(json.loads(path.read_text()))
     listings = listings[: args.limit]
 
-    counts = {"title right": 0, "title wrong": 0, "title none": 0, "office right": 0, "office wrong": 0, "office none": 0}
+    counts = {"title right": 0, "title wrong": 0, "title none": 0, "office right": 0, "office wrong": 0, "office none": 0, "office unchecked": 0}
     wrong: list[str] = []
     for i, item in enumerate(listings, 1):
         expected_title = item.get("expected_title", UNKNOWN_TITLE)
@@ -59,8 +66,7 @@ def main() -> int:
 
         if title is None:
             counts["title none"] += 1
-        elif expected_title != UNKNOWN_TITLE and title.lower() in expected_title.lower():
-            # The parser's title may add a term ("Spring 2027 ...") or a unit
+        elif expected_title != UNKNOWN_TITLE and _same_title(title, expected_title):
             counts["title right"] += 1
         else:
             counts["title wrong"] += 1
@@ -68,6 +74,10 @@ def main() -> int:
 
         if office is None:
             counts["office none"] += 1
+        elif expected_office == GENERIC_ORGANIZATION:
+            # No checked office for this listing: review these by hand
+            counts["office unchecked"] += 1
+            wrong.append(f"{item['source_job_id']} office (no checked answer): got {office!r}")
         elif _same_office(office, expected_office):
             counts["office right"] += 1
         else:
@@ -79,7 +89,7 @@ def main() -> int:
     for name, n in counts.items():
         print(f"  {name}: {n}")
     if wrong:
-        print("\nAccepted but different from the checked answer (review these by hand):")
+        print("\nAccepted but different from the checked answer, or with none to check (review by hand):")
         for line in wrong:
             print("  " + line)
     return 0
