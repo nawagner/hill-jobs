@@ -1,4 +1,4 @@
-"""Extract salary from job description text using Claude Haiku via OpenRouter.
+"""Extract salary from job description text using Meta Muse Ember via OpenRouter.
 
 Used as a fallback when regex-based salary parsing finds nothing.
 """
@@ -14,10 +14,40 @@ from app.ingest.salary_parser import ParsedSalary
 logger = logging.getLogger(__name__)
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-# Claude Haiku 5.5: the highest Artificial Analysis Intelligence Index score
-# among the low-cost fast models (Nov 2026), at $0.10 / $0.50 per 1M tokens,
-# below Gemini 3.1 Flash-Lite's $0.25 / $1.50.
-MODEL = "anthropic/claude-haiku-5.5"
+# Meta Muse Ember. On
+# Artificial Analysis (snapshot 2026-11-11) it scores 36.0 on the Intelligence
+# Index to Claude Haiku 5.5's 36.5, at the same $0.10 / $0.50 per 1M tokens, but
+# uses about a third of the tokens ($0.14 vs $0.41 per index task) and answers
+# about twice as fast. No cheaper model on OpenRouter came within 3 points.
+MODEL = "meta/muse-ember"
+
+# Pulling a field out of a posting needs little thinking. The token limit covers
+# that reasoning plus one short JSON object, so the answer isn't cut off.
+REASONING = {"effort": "low", "exclude": True}
+MAX_TOKENS = 1000
+
+
+def json_schema_format(name: str, schema: dict) -> dict:
+    """OpenRouter structured outputs: the reply must be JSON matching schema."""
+    return {
+        "type": "json_schema",
+        "json_schema": {"name": name, "strict": True, "schema": schema},
+    }
+
+
+RESPONSE_FORMAT = json_schema_format(
+    "salary",
+    {
+        "type": "object",
+        "properties": {
+            "min": {"type": ["number", "null"]},
+            "max": {"type": ["number", "null"]},
+            "period": {"anyOf": [{"type": "string", "enum": ["yearly", "hourly"]}, {"type": "null"}]},
+        },
+        "required": ["min", "max", "period"],
+        "additionalProperties": False,
+    },
+)
 
 SYSTEM_PROMPT = """\
 Extract salary information from the following job posting text.
@@ -31,11 +61,72 @@ If no salary information is found, return {"min": null, "max": null, "period": n
 Return ONLY the JSON object, no other text."""
 
 
+def request_json(
+    system_prompt: str,
+    text: str,
+    response_format: dict,
+    api_key: str,
+    what: str,
+    *,
+    model: str = MODEL,
+    reasoning: dict = REASONING,
+    max_tokens: int = MAX_TOKENS,
+    temperature: float | None = 0,
+    timeout: float = 30,
+) -> dict | None:
+    """Ask the model for one JSON object. Returns None on any failure.
+
+    If OpenRouter rejects the JSON schema (HTTP 400), asks once more without it:
+    the prompt asks for JSON too, so the fallback still works if a provider stops
+    supporting structured outputs.
+    """
+    body = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": text},
+        ],
+        "response_format": response_format,
+        "reasoning": reasoning,
+        "max_tokens": max_tokens,
+    }
+    if temperature is not None:
+        # The same listing should get the same answer on every run
+        body["temperature"] = temperature
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    try:
+        resp = httpx.post(OPENROUTER_URL, headers=headers, json=body, timeout=timeout)
+        if resp.status_code == 400:
+            logger.warning("OpenRouter rejected the %s request (%s); retrying without the JSON schema", what, resp.text[:200])
+            body = {k: v for k, v in body.items() if k != "response_format"}
+            resp = httpx.post(OPENROUTER_URL, headers=headers, json=body, timeout=timeout)
+        resp.raise_for_status()
+        content = resp.json()["choices"][0]["message"]["content"]
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+        logger.warning("OpenRouter %s call failed", what, exc_info=True)
+        return None
+    if not isinstance(content, str):
+        # No answer: reasoning used up the tokens, or the model refused
+        logger.warning("OpenRouter %s call returned no content", what)
+        return None
+
+    content = content.strip()
+    if content.startswith("```"):
+        content = content.split("\n", 1)[1] if "\n" in content else content[3:]
+        content = content.rsplit("```", 1)[0]
+    try:
+        data = json.loads(content.strip())
+    except json.JSONDecodeError:
+        logger.warning("Unparseable %s response: %s", what, content[:200])
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def extract_salary_with_llm(
     description_text: str,
     api_key: str | None = None,
 ) -> ParsedSalary | None:
-    """Call Claude Haiku to extract salary from unstructured text.
+    """Ask the model to extract salary from unstructured text.
 
     Returns ParsedSalary if the model finds salary info, None otherwise.
     """
@@ -47,39 +138,8 @@ def extract_salary_with_llm(
     # Truncate very long descriptions to save tokens
     text = description_text[:4000] if len(description_text) > 4000 else description_text
 
-    try:
-        resp = httpx.post(
-            OPENROUTER_URL,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            json={
-                "model": MODEL,
-                "messages": [
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": text},
-                ],
-                # The answer is one short JSON object.
-                "max_tokens": 200,
-            },
-            timeout=30,
-        )
-        resp.raise_for_status()
-    except httpx.HTTPError:
-        logger.exception("OpenRouter API call failed")
-        return None
-
-    try:
-        content = resp.json()["choices"][0]["message"]["content"]
-        # Strip markdown code fences if present
-        content = content.strip()
-        if content.startswith("```"):
-            content = content.split("\n", 1)[1] if "\n" in content else content[3:]
-            content = content.rsplit("```", 1)[0]
-        data = json.loads(content.strip())
-    except (KeyError, IndexError, json.JSONDecodeError):
-        logger.warning("Failed to parse LLM salary response: %s", content[:200] if 'content' in dir() else "no content")
+    data = request_json(SYSTEM_PROMPT, text, RESPONSE_FORMAT, api_key, "salary")
+    if data is None:
         return None
 
     min_val = data.get("min")

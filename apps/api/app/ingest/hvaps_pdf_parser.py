@@ -14,6 +14,11 @@ from app.data.organizations import _committee_words
 
 logger = logging.getLogger(__name__)
 
+# What a listing gets when the parser can't find its title or office. New
+# listings in either state go to the LLM fallback (llm_hvaps_extractor.py).
+UNKNOWN_TITLE = "Unknown Position"
+GENERIC_ORGANIZATION = "U.S. House of Representatives"
+
 _MEM_ID_PATTERN = re.compile(r"MEM-\d{3}-\d{2}", re.IGNORECASE)
 _LOCATION_PATTERN = re.compile(
     r"Location:\s*(.+?)(?:\n|$)", re.IGNORECASE
@@ -219,8 +224,8 @@ def _parse_listing(chunk: str) -> dict | None:
 
     return {
         "source_job_id": source_job_id,
-        "title": title or "Unknown Position",
-        "organization": organization or "U.S. House of Representatives",
+        "title": title or UNKNOWN_TITLE,
+        "organization": organization or GENERIC_ORGANIZATION,
         "location": location or "Washington, DC",
         "salary_text": salary_text,
         "description_text": chunk,
