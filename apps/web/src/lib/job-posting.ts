@@ -79,11 +79,29 @@ function place(locality: string | null, region: string | null) {
 export function parseLocation(text: string | null | undefined): Record<string, unknown> | null {
   const raw = (text || "").trim();
   if (!raw) return null;
+  // Several locations: "Washington, DC; Fort Meade, MD"
+  if (raw.includes(";")) {
+    const places = raw
+      .split(";")
+      .map((part) => parseLocation(part)?.jobLocation)
+      .flatMap((loc) => (loc ? ([] as unknown[]).concat(loc) : []));
+    return places.length ? { jobLocation: places.length === 1 ? places[0] : places } : null;
+  }
   if (/\bremote\b|\banywhere in the u\.?s/i.test(raw)) {
-    return {
-      jobLocationType: "TELECOMMUTE",
-      applicantLocationRequirements: { "@type": "Country", name: "US" },
-    };
+    // Fully remote only when no place is named; "Washington, DC (hybrid,
+    // remote eligible)" is a job in Washington
+    const rest = raw
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/\b(?:fully\s+)?remote(?:\s+eligible)?\b|\banywhere in the u\.?s\.?|\bhybrid\b/gi, " ")
+      .replace(/^[\s,/-]*(?:or|and)\b|\b(?:or|and)[\s,/-]*$/gi, " ")
+      .replace(/^[\s,/-]+|[\s,/-]+$/g, "");
+    if (!rest) {
+      return {
+        jobLocationType: "TELECOMMUTE",
+        applicantLocationRequirements: { "@type": "Country", name: "US" },
+      };
+    }
+    return parseLocation(rest);
   }
   let parts = raw
     .replace(/,?\s*(?:United States|USA|U\.S\.A?\.?)$/i, "")
@@ -96,7 +114,7 @@ export function parseLocation(text: string | null | undefined): Record<string, u
   let region = stateCode(parts[parts.length - 1]);
   if (region) {
     parts = parts.slice(0, -1);
-    while (parts.length && stateCode(parts[parts.length - 1]) === region && region !== "WA") {
+    while (parts.length > 1 && stateCode(parts[parts.length - 1]) === region && region !== "WA") {
       parts = parts.slice(0, -1);
     }
   }
@@ -120,7 +138,11 @@ export function parseLocation(text: string | null | undefined): Record<string, u
 /** Google's employmentType values, only where the listing says which. */
 export function toEmploymentType(value: string | null | undefined, title: string): string | null {
   const v = value || "";
-  if (/\bintern(?:s|ship)?\b/i.test(v) || /\bintern(?:s|ship)?\b/i.test(title)) return "INTERN";
+  if (/\bintern(?:s|ship)?\b/i.test(v)) return "INTERN";
+  // "Press Intern", but not "Staff Assistant & Intern Coordinator"
+  if (/\bintern(?:s|ship)?\b/i.test(title) && !/\b(?:coordinator|manager|director|supervisor)\b/i.test(title)) {
+    return "INTERN";
+  }
   if (/\bpart[\s-]?time\b|^PT$/i.test(v)) return "PART_TIME";
   if (/\btemporary\b|\bdetail\b|\bNTE\b/i.test(v)) return "TEMPORARY";
   if (/\bfull[\s-]?time\b|\bpermanent\b|^FT$/i.test(v)) return "FULL_TIME";

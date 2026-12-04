@@ -68,6 +68,9 @@ describe("parseLocation", () => {
     ["St. Paul, Minnesota", addr("St. Paul", "MN")],
     ["Nevada", addr(null, "NV")],
     ["United States", addr(null, null)],
+    ["New York, New York", addr("New York", "NY")],
+    ["Washington, DC (hybrid, remote eligible)", addr("Washington", "DC")],
+    ["Remote or Washington, DC", addr("Washington", "DC")],
   ])("%s", (text, expected) => {
     expect(parseLocation(text)).toEqual({ jobLocation: expected });
   });
@@ -79,6 +82,12 @@ describe("parseLocation", () => {
       "Austin", "Dallas", "El Paso", "Harlingen", "Lubbock", "Houston", "San Antonio",
     ]);
     expect(places.every((p) => p.address.addressRegion === "TX")).toBe(true);
+  });
+
+  it("splits locations separated by semicolons", () => {
+    expect(parseLocation("Washington, DC; Fort Meade, MD")).toEqual({
+      jobLocation: [addr("Washington", "DC"), addr("Fort Meade", "MD")],
+    });
   });
 
   it("marks remote jobs as telecommute within the US", () => {
@@ -104,6 +113,8 @@ describe("toEmploymentType", () => {
     ["PT", "Developer", "PART_TIME"],
     ["Detail, NTE 120 days", "Analyst", "TEMPORARY"],
     ["GS", "Police Officer", null],
+    [null, "Staff Assistant & Intern Coordinator", null],
+    [null, "Internship Program Manager", null],
     [null, "Legislative Assistant", null],
   ])("%s / %s", (value, title, expected) => {
     expect(toEmploymentType(value, title)).toBe(expected);

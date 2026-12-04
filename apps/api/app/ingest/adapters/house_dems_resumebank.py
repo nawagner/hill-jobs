@@ -145,14 +145,32 @@ def _parse_location(loc: dict) -> str | None:
     return city or region or None
 
 
-# The feed almost never fills jobLocation, so read it from the posting.
-_DC_RE = re.compile(
-    r"\bWashington,?\s*D\.?\s?C\b|\bD\.?C\.?[\s-]+(?:office|based)\b|\bCapitol Hill\b|\bin D\.C\b",
+# The feed almost never fills jobLocation, so read it from the posting. Only
+# what the posting says about the position's own office counts: "for her
+# Washington, D.C. office", "based in the district office". A passing mention
+# ("occasional travel to Washington, D.C.", "coordinate with the district
+# office") says nothing about where the job is.
+_POSSESSIVE = r"(?:(?:his|her|their|the|our|its)\s+)?(?:(?:Congress\w*|Representative|Rep\.?)['’]s?\s+)?"
+_DC_OFFICE_RE = re.compile(
+    r"\bWashington,?\s*D\.?\s?C\.?,?\s+(?:office|offices|team|staff|internship)\b"
+    # Bare "DC" only before "office": "DC-based events" and "DC staff" are
+    # about the office's work, not where this position sits
+    r"|\b(?:the|his|her|their|our)\s+D\.?C\.?\s+office\b"
+    rf"|\bbased\s+(?:in|out\s+of)\s+{_POSSESSIVE}Washington,?\s*D\.?\s?C\b"
+    r"|\bCapitol\s+Hill\s+office\b",
     re.IGNORECASE,
 )
-_DISTRICT_OFFICE_RE = re.compile(r"\b(?:district|state)\s+offices?\b", re.IGNORECASE)
-_DISTRICT_TITLE_RE = re.compile(
-    r"\b(?:district|field|caseworker|case\s*worker|constituent|regional)\b", re.IGNORECASE
+_DISTRICT_OFFICE_RE = re.compile(
+    rf"\b(?:for|in|at|join|based\s+(?:in|out\s+of))\s+(?:one\s+of\s+)?{_POSSESSIVE}"
+    r"(?:[\w.]+(?:\s+[\w.]+){0,2},?\s+(?:[A-Z]{2}|[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+)?district\s+offices?\b"
+    r"|(?:^\s*|\b(?:a|an|is|position|role)\s+)district[\s-]based\b",
+    re.IGNORECASE,
+)
+_DISTRICT_TITLE_RE = re.compile(r"\b(?:district|field|caseworker|case\s*worker|regional)\b", re.IGNORECASE)
+# Committee, caucus and leadership staff work in Washington
+_DC_EMPLOYER_RE = re.compile(
+    r"\b(?:committee|subcommittee|caucus|coalition|conference|task\s+force|leader|whip|speaker)\b",
+    re.IGNORECASE,
 )
 _DISTRICT_CODE_RE = re.compile(r"\b([A-Z]{2})-(?:\d{1,2}|AL)\b")
 _STATE_BY_NAME = {name.lower(): code for code, name in STATE_NAMES.items()}
@@ -163,25 +181,27 @@ _STATE_NAME_RE = re.compile(
 
 
 def infer_location(title: str, description: str, org: str) -> str | None:
-    """Where the job is, from the posting itself.
+    """Where the job is, from what the posting says about the position's office.
 
-    A district job (by its title, or a posting that only mentions a district
-    office) is in the member's state; otherwise a posting that names
-    Washington, D.C., or a committee, caucus or leadership office, is in
-    Washington, DC. Anything else stays unknown.
+    A district title ("District Director", "Field Representative") or a
+    posting for the member's district office is in the member's state; a
+    posting for the Washington, D.C. office, or committee, caucus or
+    leadership staff, is in Washington, DC. Anything else stays unknown.
     """
-    mentions_dc = bool(_DC_RE.search(description))
-    district = bool(_DISTRICT_TITLE_RE.search(title)) or (
-        bool(_DISTRICT_OFFICE_RE.search(description)) and not mentions_dc
-    )
-    if district:
-        state = _member_state(description, org)
-        return STATE_NAMES[state] if state else None
-    if mentions_dc:
+    if _DISTRICT_TITLE_RE.search(title):
+        return _state_name(description, org)
+    if _DC_OFFICE_RE.search(description):
         return "Washington, DC"
-    if org != SOURCE_ORG and not org.startswith("Rep."):
-        return "Washington, DC"  # committee, caucus or leadership staff
+    if _DISTRICT_OFFICE_RE.search(description):
+        return _state_name(description, org)
+    if _DC_EMPLOYER_RE.search(org):
+        return "Washington, DC"
     return None
+
+
+def _state_name(description: str, org: str) -> str | None:
+    state = _member_state(description, org)
+    return STATE_NAMES[state] if state else None
 
 
 def _member_state(description: str, org: str) -> str | None:

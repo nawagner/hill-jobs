@@ -146,6 +146,44 @@ def test_location_read_from_the_posting():
          None),
         # "Washington" alone is the member's state name, not D.C.: not matched
         ("District Director", "A Washington Democrat seeks a District Director.", "House Democrats", None),
+        # Passing mentions say nothing about where the job is
+        ("Scheduler", "Manage the Member's DC and district schedules and coordinate with the district office.",
+         "Rep. Norma Torres", None),
+        ("Legislative Assistant", "Congressman Brad Sherman (CA-32) seeks an LA who will work with the district "
+         "office on constituent casework.", "Rep. Brad Sherman", None),
+        ("Staff Assistant", "Congresswoman Susie Lee seeks a Staff Assistant for her Las Vegas office. Occasional "
+         "travel to Washington, D.C.", "Rep. Susie Lee", None),
+        # The position's own D.C. office beats a "constituent" title
+        ("Constituent Correspondence Manager", "Representative Judy Chu (CA-28) seeks a Constituent Correspondence "
+         "Manager for her Washington, D.C. office.", "Rep. Judy Chu", "Washington, DC"),
+        # A member-elect's office isn't committee staff
+        ("Communications Director", "Congresswoman-elect Jane Doe seeks a Communications Director.",
+         "Congresswoman-elect Jane Doe", None),
+        ("Communications Director", "Congresswoman-elect Jane Doe (TX-15) seeks a Communications Director based "
+         "in the district.", "Congresswoman-elect Jane Doe", None),
+        # The position's district office, named with its city
+        ("Field Representative", "The Office of Congresswoman Norma Torres seeks a Field Representative for her "
+         "Ontario, California district office.", "Rep. Norma Torres", "California"),
+        ("Communications Professional", "Congressman Jake Auchincloss (D-MA) seeks a district-based "
+         "communications professional.", "Rep. Jake Auchincloss", "Massachusetts"),
+        ("Legislative Director", "Congresswoman Ayanna Pressley (MA-7) seeks a Legislative Director based in the "
+         "Congresswoman’s Washington, DC office.", "Rep. Ayanna Pressley", "Washington, DC"),
+        ("Digital Manager", "The Office of Congressman George Whitesides (CA-27) seeks a Digital Manager to be "
+         "based in his Washington, D.C.", "Rep. George Whitesides", "Washington, DC"),
+        # "DC-based events" and "DC staff" describe the office's work, not this position
+        ("Press Secretary", "Work with the Communications Director and a DC-based digital strategist.",
+         "Rep. Steven Horsford", None),
+        ("Director of Communications", "Plans press conferences and major DC- and district-based events.",
+         "Rep. Steven Horsford", None),
+        ("Scheduler", "Work closely with the Member, DC staff, and District staff.", "Rep. Marcy Kaptur", None),
+        ("Legislative Intern", "Interns support the D.C. office by answering phones.", "Rep. Lateefah Simon",
+         "Washington, DC"),
+        ("Communications Professional", "DISTRICT-BASED COMMUNICATIONS PROFESSIONAL Congressman Jake Auchincloss "
+         "(D-MA) seeks ...", "Rep. Jake Auchincloss", "Massachusetts"),
+        ("Spring Internship", "Hiring full-time Spring 2027 interns in her DC office.", "Rep. Lateefah Simon",
+         "Washington, DC"),
+        # Caucus and leadership staff
+        ("Policy Director", "The caucus seeks a Policy Director.", "Congressional Hispanic Caucus", "Washington, DC"),
     ]
     for title, description, org, expected in cases:
         assert infer_location(title, description, org) == expected, (title, org)
