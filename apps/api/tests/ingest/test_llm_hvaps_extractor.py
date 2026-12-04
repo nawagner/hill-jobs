@@ -283,3 +283,60 @@ def test_same_listing_twice_in_one_run_asks_once(db_session):
     with patch(LLM, return_value=None) as llm:
         upsert_jobs(db_session, jobs, datetime.now(timezone.utc))
     llm.assert_called_once()
+
+
+# --- Answers that must be rejected, and phrasings that must still work --------
+
+_ANON = "MEM-1\nA Democratic Member of Congress from California seeks a Legislative Director."
+_SMITH = "MEM-1\nCongressman Smith seeks a Legislative Assistant."
+
+_REJECTED = [
+    (_ANON, "member", "Democratic Member from California"),
+    (_ANON, "other", "Democratic Member of Congress from California"),
+    ("MEM-1\nThe Texas delegation seeks a Scheduler.", "other", "Texas delegation"),
+    (_ANON, "member", "Josh Harder"),
+    # A last name several members share, with no first name in the listing
+    (_SMITH, "member", "Adam Smith"),
+    (_SMITH, "member", "Jason Smith"),
+    ("MEM-1\nA Member seeks an LA to cover Johnson & Johnson and health.", "member", "Mike Johnson"),
+    ("MEM-1\nCommittee assignments: Energy and Commerce. Seeks an LA.", "committee", "Energy and Commerce"),
+    ("MEM-1\nA Congressman on the House Armed Services Committee seeks an MLA.", "committee", "Armed Services"),
+    ("MEM-1\nA Ranking Member on the Ways and Means Committee seeks staff.", "committee", "Ways and Means"),
+    (
+        "MEM-1\nAn office that serves on the T&I, Natural Resources, and Energy and Commerce "
+        "Committees seeks an LA.",
+        "committee",
+        "Energy and Commerce",
+    ),
+    ("MEM-1\nA Member seeks an LA to handle appropriations requests and judiciary issues.", "committee", "Appropriations"),
+    ("MEM-1\nA Member seeks an LA; must know House Rules and the budget.", "committee", "Rules"),
+    ("MEM-1\nIncoming member from North Carolina seeks a Chief of Staff.", "member_elect", "North Carolina"),
+    ("MEM-1\nThe Office of Congressman Smith seeks a Scheduler.", "other", "Office of Congressman Smith"),
+]
+
+_ACCEPTED = [
+    ("MEM-1\nRep. Henry C. Johnson seeks a Legislative Assistant.", "member", "Hank Johnson", None, "Rep. Henry C. Johnson"),
+    ("MEM-1\nThe office of Representative Mike Johnson seeks an LC.", "member", "Mike Johnson", None, "Rep. Mike Johnson"),
+    (
+        "MEM-1\nThe House Committee on Ways and Means Republican staff seeks a Tax Counsel.",
+        "committee", "Ways and Means", "R", "House Ways and Means Committee - Republicans",
+    ),
+    ("MEM-1\nThe House Rules Committee seeks a Staff Assistant.", "committee", "Rules", None, "House Rules Committee"),
+    (
+        "MEM-1\nThe Committee on Appropriations, Subcommittee on Defense, seeks a clerk.",
+        "committee", "Appropriations", None, "House Appropriations Committee",
+    ),
+    ("MEM-1\nThe Office of the Speaker seeks a Floor Assistant.", "other", "Office of the Speaker", None, "Office of the Speaker"),
+]
+
+
+def test_guessed_or_vague_offices_are_rejected():
+    for listing, kind, name in _REJECTED:
+        answer = {"title": None, "office_kind": kind, "office_name": name, "party": "D"}
+        assert _ask(listing, answer) is None, (kind, name)
+
+
+def test_offices_the_listing_names_are_accepted():
+    for listing, kind, name, party, expected in _ACCEPTED:
+        answer = {"title": None, "office_kind": kind, "office_name": name, "party": party}
+        assert _ask(listing, answer) == HvapsLlmResult(title=None, organization=expected), (kind, name)

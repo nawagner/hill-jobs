@@ -226,3 +226,45 @@ def employer_party(source_system: str | None, source_organization: str | None) -
     if dem != rep:
         return "D" if dem else "R"
     return _SOURCE_PARTY.get(source_system or "")
+
+
+_TITLE_BEFORE_NAME = (
+    r"(?:congressman|congresswoman|congressmember|rep|representative|delegate|"
+    r"resident commissioner|chairman|chairwoman|chair|ranking member|leader|whip|speaker)"
+)
+
+
+def named_in_text(member: Member, text: str) -> bool:
+    """The text names this member, not just someone who shares a last name.
+
+    Either a name they go by plus their last name ("Josh Harder", "Henry C.
+    Johnson"), or a title and their last name ("Congressman Harder's") when no
+    other member of their chamber has that last name.
+    """
+    _, by_last = _index()
+    folded = f" {_fold(text)} "
+    lasts: list[tuple[str, ...]] = []
+    firsts: set[str] = set()
+    shared = False
+    for (chamber, last), candidates in by_last.items():
+        if chamber != member.chamber:
+            continue
+        mine = [g for c, g in candidates if c.id == member.id]
+        if not mine:
+            continue
+        lasts.append(last)
+        firsts |= set(mine[0][1])
+        if any(c.id != member.id for c, _ in candidates):
+            shared = True
+    firsts |= {nick for nick, formal in _NICKNAMES.items() if formal & firsts}
+    firsts = {f for f in firsts if len(f) > 1}
+    for last in lasts:
+        last_re = r"\s+".join(map(re.escape, last)) + r"s?"
+        if firsts:
+            first_re = "|".join(map(re.escape, sorted(firsts)))
+            # Up to one middle name or initial between them
+            if re.search(rf"\b(?:{first_re})(?:\s+[a-z-]+)?\s+{last_re}\b", folded):
+                return True
+        if not shared and re.search(rf"\b{_TITLE_BEFORE_NAME}\s+{last_re}\b", folded):
+            return True
+    return False

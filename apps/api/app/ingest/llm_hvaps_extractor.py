@@ -21,8 +21,9 @@ import os
 import re
 from dataclasses import dataclass
 
-from app.data.members import find_member
+from app.data.members import find_member, named_in_text
 from app.ingest.hvaps_pdf_parser import (
+    _STATES,
     GENERIC_ORGANIZATION,
     UNKNOWN_TITLE,
     _known_committee,
@@ -91,11 +92,26 @@ _HONORIFIC_RE = re.compile(
     r"\.?(?:-elect)?\s+)+",
     re.IGNORECASE,
 )
-_NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv"}
 
-# A member's office that "serves on the Energy and Commerce Committee" is not
-# that committee's staff
-_SERVES_ON_RE = re.compile(r"\b(?:serv(?:es|ing)\s+on|sits?\s+on|members?\s+of)\b", re.IGNORECASE)
+# A sentence about a member's office or committee assignments, where a
+# committee name doesn't make the employer that committee's staff
+_MEMBER_OFFICE_CONTEXT_RE = re.compile(
+    r"\b(?:serves on|serving on|sits on|sit on|assignments?|members? of|members? on|"
+    r"ranking member|congressman|congresswoman|congressmember|representative|rep)\b"
+)
+
+# "other" offices: caucuses, coalitions, leadership and House support offices
+_OTHER_OFFICE_RE = re.compile(
+    r"\b(?:caucus|coalition|task force|conference|office|leader|whip|speaker|clerk|"
+    r"chaplain|parliamentarian|officer|sergeant|inspector general|historian|"
+    r"commission|counsel|library|police)\b",
+    re.IGNORECASE,
+)
+# ...but not an anonymous member's office ("Democratic Member from California")
+_NOT_AN_OFFICE_RE = re.compile(
+    rf"\b(?:members?|delegation|congress(?:man|woman|member)|rep|representative|{_STATES})\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -159,11 +175,6 @@ def _identifying_words(name: str) -> list[str]:
     ]
 
 
-def _last_name(name: str) -> str | None:
-    words = [w for w in _words(_HONORIFIC_RE.sub("", name)) if w not in _NAME_SUFFIXES]
-    return words[-1] if words else None
-
-
 def _checked_organization(data: dict, listing_text: str) -> str | None:
     kind = data.get("office_kind")
     name = data.get("office_name")
@@ -173,36 +184,27 @@ def _checked_organization(data: dict, listing_text: str) -> str | None:
     name = re.sub(r"\s+", " ", name).strip(" .,;:")
 
     if kind == "member":
-        name = _HONORIFIC_RE.sub("", name)
-        member = find_member(f"Rep. {name}")
-        if member:
-            # The listing must at least give the member's last name: many
-            # listings don't name the office, and a guessed member would also
-            # match the wrong office's Domewatch listing as a duplicate
-            last = _last_name(member.name)
-            return member.name if last and _all_words_in(last, listing_text) else None
-        # Not in the member list: only trust a full name the listing spells out
-        if len(_identifying_words(name)) >= 2 and _all_words_in(name, listing_text):
-            return f"Rep. {name}"
-        return None
+        # Only a sitting member the listing itself names: many listings don't
+        # name the office, and a guessed member would also match that member's
+        # Domewatch listing as a duplicate. An incoming member is "member_elect".
+        member = find_member(f"Rep. {_HONORIFIC_RE.sub('', name)}")
+        return member.name if member and named_in_text(member, listing_text) else None
 
     if kind == "member_elect":
         name = _HONORIFIC_RE.sub("", name)
-        if len(_identifying_words(name)) >= 2 and _all_words_in(name, listing_text):
+        # A full name, written as one phrase in the listing, that isn't a place
+        if (
+            len(_identifying_words(name)) >= 2
+            and not _NOT_AN_OFFICE_RE.search(name)
+            and _phrase_in(name, listing_text)
+        ):
             return f"Rep.-elect {name}"
         return None
 
     if kind == "committee":
         words = name.replace("&", "and").replace("’", "'").split()
         org = _known_committee(words) or _known_committee(["Joint", *words])
-        if org is None:
-            return None
-        # The committee's own words must be in the listing ("Ways and Means"),
-        # and not only as a committee a member's office serves on
-        distinctive = _identifying_words(org)
-        if not distinctive or not _all_words_in(" ".join(distinctive), listing_text):
-            return None
-        if _serves_on(distinctive[0], listing_text):
+        if org is None or not _committee_staff_named(org, listing_text):
             return None
         if not org.startswith("Joint"):
             if party == "D" and re.search(r"\bDemocrat(?:s|ic)?\b", listing_text):
@@ -212,17 +214,56 @@ def _checked_organization(data: dict, listing_text: str) -> str | None:
         return org
 
     if kind == "other":
-        if len(name) <= 80 and len(_identifying_words(name)) >= 2 and _all_words_in(name, listing_text):
+        # A caucus, coalition, leadership or support office, named as such
+        if (
+            len(name) <= 80
+            and _OTHER_OFFICE_RE.search(name)
+            and not _NOT_AN_OFFICE_RE.search(name)
+            and _identifying_words(name)
+            and _all_words_in(name, listing_text)
+        ):
             return name
     return None
 
 
-def _serves_on(committee_word: str, listing_text: str) -> bool:
-    """The listing says the office serves on (or is a member of) this committee."""
-    for m in _SERVES_ON_RE.finditer(listing_text):
-        if committee_word in _words(listing_text[m.end() : m.end() + 60]):
-            return True
+def _committee_staff_named(org: str, listing_text: str) -> bool:
+    """The listing names this committee as the employer, not as one a member serves on.
+
+    The committee's own words must appear together ("Ways and Means"), next to
+    "Committee" (or a staff word like "Democrats", for multi-word names), in a
+    sentence that doesn't describe a member's office or committee assignments.
+    """
+    core = re.sub(r"^(?:House|Joint)\s+|\s+Committee$|^Committee\s+on\s+(?:the\s+)?", "", org)
+    core = re.sub(r"^Committee\s+on\s+(?:the\s+)?", "", core)
+    tokens = [t for t in _fold_words(core) if t != "and"]
+    if not tokens:
+        return False
+    phrase = re.compile(r"\b" + r"\s+(?:and\s+)?".join(map(re.escape, tokens)) + r"\b")
+    near = {"committee", "committees", "subcommittee"}
+    if len(tokens) > 1:
+        near |= {"democrats", "republicans", "majority", "minority"}
+    for sentence in re.split(r"[.;\n]+", listing_text):
+        folded = " ".join(_fold_words(sentence))
+        if _MEMBER_OFFICE_CONTEXT_RE.search(folded):
+            continue
+        for m in phrase.finditer(folded):
+            around = folded[max(0, m.start() - 30) : m.end() + 30].split()
+            if near & set(around):
+                return True
     return False
+
+
+def _phrase_in(name: str, listing_text: str) -> bool:
+    """The name's words appear together, in order, in the listing."""
+    tokens = _fold_words(name)
+    return bool(tokens) and re.search(
+        r"\b" + r"\s+".join(map(re.escape, tokens)) + r"(?:\s+s)?\b", " ".join(_fold_words(listing_text))
+    ) is not None
+
+
+def _fold_words(text: str) -> list[str]:
+    text = text.lower().replace("’", "'").replace("&", " and ")
+    return re.findall(r"[a-z0-9]+", text)
 
 
 def needs_llm(title: str, organization: str) -> bool:
