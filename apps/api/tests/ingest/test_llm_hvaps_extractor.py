@@ -312,6 +312,31 @@ _REJECTED = [
     ("MEM-1\nA Member seeks an LA; must know House Rules and the budget.", "committee", "Rules"),
     ("MEM-1\nIncoming member from North Carolina seeks a Chief of Staff.", "member_elect", "North Carolina"),
     ("MEM-1\nThe Office of Congressman Smith seeks a Scheduler.", "other", "Office of Congressman Smith"),
+    # A committee mentioned only as a topic, outside the hiring sentence
+    (
+        "MEM-1\nA Democratic Member of Congress seeks a Legislative Assistant. Experience with issues "
+        "before the Energy and Commerce Committee is preferred.",
+        "committee",
+        "Energy and Commerce",
+    ),
+    # A caucus or chair the office is only connected to
+    ("MEM-1\nA Republican Member of the Problem Solvers Caucus seeks an LA.", "other", "Problem Solvers Caucus"),
+    (
+        "MEM-1\nA Democratic office active in the Congressional Progressive Caucus seeks a Scheduler.",
+        "other",
+        "Congressional Progressive Caucus",
+    ),
+    ("MEM-1\nA Republican Member serving under Chairman Jordan on Judiciary seeks a Counsel.", "member", "Jim Jordan"),
+    ("MEM-1\nA Member seeks press conference logistics help.", "other", "House Republican Conference"),
+    # Part of a member's office, and a contact person
+    ("MEM-1\nA Member's District Office seeks a Caseworker.", "other", "District Office"),
+    ("MEM-1\nA Member seeks a Scheduler. Send resumes to Jane Doe.", "member_elect", "Jane Doe"),
+    # A committee's chair or ranking member hiring: not their personal office
+    (
+        "MEM-1\nRanking Member Robert Garcia of the House Committee on Oversight seeks a Counsel.",
+        "member",
+        "Robert Garcia",
+    ),
 ]
 
 _ACCEPTED = [
@@ -327,7 +352,33 @@ _ACCEPTED = [
         "committee", "Appropriations", None, "House Appropriations Committee",
     ),
     ("MEM-1\nThe Office of the Speaker seeks a Floor Assistant.", "other", "Office of the Speaker", None, "Office of the Speaker"),
+    # A heading run into the hiring sentence
+    (
+        "MEM-1\nPress Assistant\nThe Energy and Commerce Committee Democratic Staff is hiring a Press Assistant.",
+        "committee", "Energy and Commerce", "D", "House Energy and Commerce Committee - Democrats",
+    ),
+    (
+        "MEM-1\nSUMMARY: Congressman Jake Auchincloss (D-MA) seeks a Communications Professional.",
+        "member", "Jake Auchincloss", "D", "Rep. Jake Auchincloss",
+    ),
+    (
+        "MEM-1\nThe Subcommittee on Health of the Energy and Commerce Committee seeks a Counsel.",
+        "committee", "Energy and Commerce", None, "House Energy and Commerce Committee",
+    ),
+    ("MEM-1\nThe Committee on Ethics has an opening for a Staff Assistant.", "committee", "Ethics", None, "House Ethics Committee"),
 ]
+
+
+def test_titles_come_from_right_after_the_hiring_verb():
+    listing = "MEM-1\nA Member seeks an organized, detail-oriented Staff Assistant who reports to the Chief of Staff."
+    assert _ask(listing, {"title": "Staff Assistant", "office_kind": "anonymous", "office_name": None}) == HvapsLlmResult(
+        title="Staff Assistant", organization=None
+    )
+    assert _ask(listing, {"title": "Chief of Staff", "office_kind": "anonymous", "office_name": None}) is None
+    interns = "MEM-1\nCongresswoman Dina Titus (NV-01) seeks highly motivated Legislative Interns in her D.C.\noffice."
+    assert _ask(interns, {"title": "Legislative Intern", "office_kind": "anonymous", "office_name": None}) == HvapsLlmResult(
+        title="Legislative Intern", organization=None
+    )
 
 
 def test_guessed_or_vague_offices_are_rejected():

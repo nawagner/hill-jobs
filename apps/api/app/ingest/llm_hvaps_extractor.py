@@ -100,6 +100,45 @@ _MEMBER_OFFICE_CONTEXT_RE = re.compile(
     r"ranking member|congressman|congresswoman|congressmember|representative|rep)\b"
 )
 
+# The hiring sentence: "<office> seeks <title> ...". The model's answer must
+# come from it: the office from before the verb, the title from right after it.
+_HIRING_VERB_RE = re.compile(
+    r"\b(?:(?:is|are)\s+)?(?:"
+    r"seek(?:s|ing)?|hiring|recruiting|looking\s+(?:for|to\s+hire)|"
+    r"(?:accepting|inviting|invites)\s+applications\s+for|"
+    r"(?:has|have)\s+an?\s+(?:immediate\s+|urgent\s+)?(?:need|opening|vacancy)"
+    r"(?:\s+(?:for|to\s+(?:hire|fill)))?"
+    r")\b",
+    re.IGNORECASE,
+)
+# Sentence ends: a period after a word of 3+ lowercase letters, so "Rep.",
+# "D.C." and "C." don't end one
+_SENTENCE_END_RE = re.compile(r"(?<=[a-z]{3})[.!?]\s+|;\s+")
+# Where the title right after the verb ends: "a Legislative Assistant | to cover ..."
+_TITLE_END_RE = re.compile(
+    r"\b(?:who|that|which|to|for|with|in|on|at|under|reporting|reports|based|starting|"
+    r"beginning|from|located|available)\b|[;:(]",
+    re.IGNORECASE,
+)
+# Words that may come before the office's name in the hiring sentence: "The
+# D.C. Office of Congressman", "The Democratic staff of the House Committee on".
+# Anything else ("A Member serving under Chairman Jordan", "A Democratic office
+# active in the Progressive Caucus") means the name isn't the employer.
+_LEAD_IN_WORDS = {
+    "the", "a", "an", "office", "offices", "of", "staff", "team", "d", "c", "dc",
+    "washington", "district", "u", "s", "us", "house", "joint", "committee", "on",
+    "democratic", "republican", "democrats", "republicans", "majority", "minority",
+    "full", "congressman", "congresswoman", "congressmember", "rep", "representative",
+    "delegate", "resident", "commissioner", "chairman", "chairwoman", "chair",
+    "leader", "whip", "speaker", "honorable", "hon", "elect", "incoming",
+}
+
+# Offices that are part of a member's office, not an employer of their own
+_PART_OF_AN_OFFICE_RE = re.compile(
+    r"\b(?:district|personal|washington|d\.?\s?c\.?|state|regional|field|front|main)\s+office\b",
+    re.IGNORECASE,
+)
+
 # "other" offices: caucuses, coalitions, leadership and House support offices
 _OTHER_OFFICE_RE = re.compile(
     r"\b(?:caucus|coalition|task force|conference|office|leader|whip|speaker|clerk|"
@@ -149,14 +188,31 @@ def _words(text: str) -> list[str]:
     return [re.sub(r"'s$", "", w.rstrip(".'-")) for w in words]
 
 
-def _all_words_in(name: str, listing_text: str) -> bool:
-    """Every meaningful word of `name` appears in the listing (any order)."""
-    listing_words = set(_words(listing_text))
-    # Also match the parts of hyphenated or slashed words: "Press/Digital"
-    for w in list(listing_words):
-        listing_words.update(p for p in re.split(r"[/\-]", w) if p)
-    needed = [w.strip(".'") for w in _words(name.replace("/", " ")) if w not in _IGNORABLE_WORDS]
-    return bool(needed) and all(w in listing_words for w in needed)
+def _hiring_sentence(listing_text: str) -> tuple[str, str] | None:
+    """(the office part, the title part) of the listing's hiring sentence.
+
+    "The office of Rep. Mike Johnson seeks a Legislative Correspondent to ..."
+    gives ("The office of Rep. Mike Johnson", "a Legislative Correspondent").
+    Only the first three sentences are read; None if none of them hires.
+    """
+    lines = listing_text.strip().split("\n", 1)
+    if re.fullmatch(r"[A-Z]{2,5}-[\w-]+", lines[0].strip()) and len(lines) > 1:
+        listing_text = lines[1]  # the listing's ID line
+    text = re.sub(r"\s+", " ", listing_text)[:2000]
+    for sentence in _SENTENCE_END_RE.split(text)[:3]:
+        m = _HIRING_VERB_RE.search(sentence)
+        if m and m.start() > 0:
+            rest = re.sub(r"^\s*(?:to\s+(?:hire|fill)\s+)", "", sentence[m.end() :], flags=re.IGNORECASE)
+            return _drop_heading(sentence[: m.start()]), _TITLE_END_RE.split(rest[:150], maxsplit=1)[0]
+    return None
+
+
+def _drop_heading(office: str) -> str:
+    """Drop a heading run into the sentence: "SUMMARY: Congressman ...",
+    "Press Assistant The Energy and Commerce Committee ..." """
+    office = office.rsplit(":", 1)[-1]
+    m = re.search(r"\b(?:The|An?)\b", office)  # capitalized: where the sentence starts
+    return office[m.start() :] if m else office
 
 
 def _checked_title(title: object, listing_text: str) -> str | None:
@@ -165,7 +221,8 @@ def _checked_title(title: object, listing_text: str) -> str | None:
     title = re.sub(r"\s+", " ", title).strip(" .,;:")
     if not 3 <= len(title) <= 100 or title == UNKNOWN_TITLE:
         return None
-    return title if _all_words_in(title, listing_text) else None
+    hiring = _hiring_sentence(listing_text)
+    return title if hiring and _phrase_in(title, hiring[1]) else None
 
 
 def _identifying_words(name: str) -> list[str]:
@@ -182,13 +239,29 @@ def _checked_organization(data: dict, listing_text: str) -> str | None:
     if not isinstance(name, str) or not name.strip():
         return None
     name = re.sub(r"\s+", " ", name).strip(" .,;:")
+    hiring = _hiring_sentence(listing_text)
+    if hiring is None:
+        return None
+    office = hiring[0]
+    folded_office = " ".join(_fold_words(office))
 
     if kind == "member":
         # Only a sitting member the listing itself names: many listings don't
         # name the office, and a guessed member would also match that member's
         # Domewatch listing as a duplicate. An incoming member is "member_elect".
+        # A committee or caucus hiring under its chair's name is not the
+        # member's own office: leave that to the committee check
+        if re.search(r"\b(?:committee|subcommittee|caucus|conference)\b", folded_office):
+            return None
         member = find_member(f"Rep. {_HONORIFIC_RE.sub('', name)}")
-        return member.name if member and named_in_text(member, listing_text) else None
+        if member is None or not named_in_text(member, office):
+            return None
+        last = _fold_words(member.name)[-1]
+        leads = any(
+            _leads_office(m.start(), folded_office, names_before=2)
+            for m in re.finditer(rf"\b{re.escape(last)}\b", folded_office)
+        )
+        return member.name if leads else None
 
     if kind == "member_elect":
         name = _HONORIFIC_RE.sub("", name)
@@ -196,7 +269,8 @@ def _checked_organization(data: dict, listing_text: str) -> str | None:
         if (
             len(_identifying_words(name)) >= 2
             and not _NOT_AN_OFFICE_RE.search(name)
-            and _phrase_in(name, listing_text)
+            and re.search(r"\belect\b|\bincoming\b|newly elected", folded_office)
+            and _phrase_leads(name, office)
         ):
             return f"Rep.-elect {name}"
         return None
@@ -204,12 +278,12 @@ def _checked_organization(data: dict, listing_text: str) -> str | None:
     if kind == "committee":
         words = name.replace("&", "and").replace("’", "'").split()
         org = _known_committee(words) or _known_committee(["Joint", *words])
-        if org is None or not _committee_staff_named(org, listing_text):
+        if org is None or not _committee_staff_named(org, office):
             return None
         if not org.startswith("Joint"):
-            if party == "D" and re.search(r"\bDemocrat(?:s|ic)?\b", listing_text):
+            if party == "D" and re.search(r"\bDemocrat(?:s|ic)?\b", office):
                 org += " - Democrats"
-            elif party == "R" and re.search(r"\bRepublicans?\b", listing_text):
+            elif party == "R" and re.search(r"\bRepublicans?\b", office):
                 org += " - Republicans"
         return org
 
@@ -219,21 +293,27 @@ def _checked_organization(data: dict, listing_text: str) -> str | None:
             len(name) <= 80
             and _OTHER_OFFICE_RE.search(name)
             and not _NOT_AN_OFFICE_RE.search(name)
+            and not _PART_OF_AN_OFFICE_RE.search(name)
+            and not _MEMBER_OFFICE_CONTEXT_RE.search(folded_office)
             and _identifying_words(name)
-            and _all_words_in(name, listing_text)
+            and _phrase_leads(name, office)
         ):
             return name
     return None
 
 
-def _committee_staff_named(org: str, listing_text: str) -> bool:
-    """The listing names this committee as the employer, not as one a member serves on.
+def _committee_staff_named(org: str, office: str) -> bool:
+    """The hiring sentence's office part names this committee's staff.
 
     The committee's own words must appear together ("Ways and Means"), next to
-    "Committee" (or a staff word like "Democrats", for multi-word names), in a
-    sentence that doesn't describe a member's office or committee assignments.
+    "Committee" (or a staff word like "Democrats", for multi-word names), and
+    the office part must not describe a member's office ("A Member who serves
+    on the Energy and Commerce Committee seeks ...").
     """
-    core = re.sub(r"^(?:House|Joint)\s+|\s+Committee$|^Committee\s+on\s+(?:the\s+)?", "", org)
+    folded = " ".join(_fold_words(office))
+    if _MEMBER_OFFICE_CONTEXT_RE.search(folded):
+        return False
+    core = re.sub(r"^(?:House|Joint)\s+|\s+Committee$", "", org)
     core = re.sub(r"^Committee\s+on\s+(?:the\s+)?", "", core)
     tokens = [t for t in _fold_words(core) if t != "and"]
     if not tokens:
@@ -242,23 +322,47 @@ def _committee_staff_named(org: str, listing_text: str) -> bool:
     near = {"committee", "committees", "subcommittee"}
     if len(tokens) > 1:
         near |= {"democrats", "republicans", "majority", "minority"}
-    for sentence in re.split(r"[.;\n]+", listing_text):
-        folded = " ".join(_fold_words(sentence))
-        if _MEMBER_OFFICE_CONTEXT_RE.search(folded):
-            continue
-        for m in phrase.finditer(folded):
-            around = folded[max(0, m.start() - 30) : m.end() + 30].split()
-            if near & set(around):
-                return True
+    for m in phrase.finditer(folded):
+        if near & set(folded[max(0, m.start() - 30) : m.end() + 30].split()) and _leads_office(m.start(), folded):
+            return True
     return False
 
 
-def _phrase_in(name: str, listing_text: str) -> bool:
-    """The name's words appear together, in order, in the listing."""
+def _leads_office(match_start: int, folded_office: str, names_before: int = 0) -> bool:
+    """Only lead-in words come before the match (plus up to `names_before`
+    other words right before it: a member's first and middle names)."""
+    before = folded_office[:match_start].split()
+    # Skip back over the given names and initials: "Joe", "Henry C."
+    i = len(before)
+    while i and (len(before[i - 1]) == 1 or (names_before and before[i - 1] not in _LEAD_IN_WORDS)):
+        if len(before[i - 1]) > 1:
+            names_before -= 1
+        i -= 1
+    before = before[:i]
+    if "subcommittee" in before:
+        # "The Subcommittee on Health of the Energy and Commerce Committee"
+        before = before[: before.index("subcommittee")]
+    return all(w in _LEAD_IN_WORDS for w in before)
+
+
+def _phrase_leads(name: str, office: str) -> bool:
+    """The name is the office part's subject: in order, after only lead-in words."""
     tokens = _fold_words(name)
-    return bool(tokens) and re.search(
-        r"\b" + r"\s+".join(map(re.escape, tokens)) + r"(?:\s+s)?\b", " ".join(_fold_words(listing_text))
-    ) is not None
+    if not tokens:
+        return False
+    folded = " ".join(_fold_words(office))
+    pattern = r"\b" + r"\s+".join(map(re.escape, tokens)) + r"(?:e?s|\s+s)?\b"
+    return any(_leads_office(m.start(), folded) for m in re.finditer(pattern, folded))
+
+
+def _phrase_in(name: str, listing_text: str) -> bool:
+    """The name's words appear together, in order, in the text."""
+    tokens = _fold_words(name)
+    if not tokens:
+        return False
+    # "Legislative Interns" for "Legislative Intern"; "Boafo's" folds to "boafo s"
+    pattern = r"\b" + r"\s+".join(map(re.escape, tokens)) + r"(?:e?s|\s+s)?\b"
+    return re.search(pattern, " ".join(_fold_words(listing_text))) is not None
 
 
 def _fold_words(text: str) -> list[str]:
