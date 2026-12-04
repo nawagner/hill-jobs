@@ -64,10 +64,11 @@ function stateCode(part: string): string | null {
   return STATES[p.toLowerCase()] ?? null;
 }
 
-function place(locality: string | null, region: string | null) {
+function place(locality: string | null, region: string | null, postalCode: string | null = null) {
   const address: Record<string, string> = { "@type": "PostalAddress", addressCountry: "US" };
   if (locality) address.addressLocality = locality;
   if (region) address.addressRegion = region;
+  if (postalCode) address.postalCode = postalCode;
   return { "@type": "Place", address };
 }
 
@@ -110,6 +111,15 @@ export function parseLocation(text: string | null | undefined): Record<string, u
     .filter(Boolean);
   if (parts.length === 0) return { jobLocation: place(null, null) }; // "United States"
 
+  // A ZIP code after the state ("Washington, DC 20515") or on its own
+  let zip: string | null = null;
+  const last = parts[parts.length - 1].match(/^(.*?)\s*\b(\d{5})(?:-\d{4})?$/);
+  if (last) {
+    zip = last[2];
+    parts = last[1] ? [...parts.slice(0, -1), last[1]] : parts.slice(0, -1);
+    if (parts.length === 0) return { jobLocation: place(null, null, zip) };
+  }
+
   // The state is the last part; a repeated one ("Texas, Texas") is dropped
   let region = stateCode(parts[parts.length - 1]);
   if (region) {
@@ -126,12 +136,13 @@ export function parseLocation(text: string | null | undefined): Record<string, u
   if (region === "DC" && cities.length === 0) cities.push("Washington");
   if (cities.length === 0) {
     // A state alone ("Nevada"), or text we can't split
-    return { jobLocation: region ? place(null, region) : place(raw, null) };
+    return { jobLocation: region ? place(null, region, zip) : place(raw, null) };
   }
   if (!region && cities.length > 1) return { jobLocation: place(raw, null) };
   // "Austin, Dallas, El Paso, ... or San Antonio" splits on "or" and "and" too
   const all = cities.flatMap((c) => c.split(/\s+(?:or|and)\s+/i)).map((c) => c.trim()).filter(Boolean);
-  const places = all.map((c) => place(c, region));
+  // A ZIP code belongs to one place, not a list
+  const places = all.map((c) => place(c, region, all.length === 1 ? zip : null));
   return { jobLocation: places.length === 1 ? places[0] : places };
 }
 

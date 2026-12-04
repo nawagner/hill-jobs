@@ -69,6 +69,8 @@ describe("parseLocation", () => {
     ["Nevada", addr(null, "NV")],
     ["United States", addr(null, null)],
     ["New York, New York", addr("New York", "NY")],
+    ["Washington, DC 20515", { ...addr("Washington", "DC"), address: { ...addr("Washington", "DC").address, postalCode: "20515" } }],
+    ["Washington, DC, 20510-0001", { ...addr("Washington", "DC"), address: { ...addr("Washington", "DC").address, postalCode: "20510" } }],
     ["Washington, DC (hybrid, remote eligible)", addr("Washington", "DC")],
     ["Remote or Washington, DC", addr("Washington", "DC")],
   ])("%s", (text, expected) => {

@@ -182,6 +182,18 @@ def test_location_read_from_the_posting():
          "(D-MA) seeks ...", "Rep. Jake Auchincloss", "Massachusetts"),
         ("Spring Internship", "Hiring full-time Spring 2027 interns in her DC office.", "Rep. Lateefah Simon",
          "Washington, DC"),
+        # Working with the district office isn't working in it
+        ("Legislative Assistant", "The LA will work in coordination with the district office on casework.",
+         "Rep. Brad Sherman", None),
+        ("Scheduler", "The Scheduler works in close partnership with the district office.", "Rep. Norma Torres",
+         None),
+        ("Staff Assistant", "Serve as a liaison for constituents and the district office.", "Rep. Norma Torres",
+         None),
+        ("Press Assistant", "Assisting in outreach at the district office events.", "Rep. Norma Torres", None),
+        ("Caseworker Assistant", "This position works out of the Los Angeles district office.", "Rep. Judy Chu",
+         "California"),
+        ("Staff Assistant", "Seeks a Staff Assistant to work in her district office.", "Rep. Norma Torres",
+         "California"),
         # Caucus and leadership staff
         ("Policy Director", "The caucus seeks a Policy Director.", "Congressional Hispanic Caucus", "Washington, DC"),
     ]

@@ -161,8 +161,11 @@ _DC_OFFICE_RE = re.compile(
     re.IGNORECASE,
 )
 _DISTRICT_OFFICE_RE = re.compile(
-    rf"\b(?:for|in|at|join|based\s+(?:in|out\s+of))\s+(?:one\s+of\s+)?{_POSSESSIVE}"
-    r"(?:[\w.]+(?:\s+[\w.]+){0,2},?\s+(?:[A-Z]{2}|[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+)?district\s+offices?\b"
+    rf"\b(?:for|in|join|based\s+(?:in|out\s+of)|work(?:s|ing)?\s+(?:in|at|out\s+of))\s+(?:one\s+of\s+)?{_POSSESSIVE}"
+    # An optional "Ontario, California" before it: capitalized place names
+    # only, so "in coordination with the district office" doesn't match
+    r"(?-i:(?:[A-Z][\w.]*(?:\s+[A-Z][\w.]*){0,2},?\s+(?:[A-Z]{2}|[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+)?)"
+    r"district\s+offices?\b"
     r"|(?:^\s*|\b(?:a|an|is|position|role)\s+)district[\s-]based\b",
     re.IGNORECASE,
 )
