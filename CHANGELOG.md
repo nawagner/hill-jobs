@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-07
+
+- Fix the LoC empty-listing retry from 2026-11-27, which couldn't work: Cloudflare caches `loc.gov/careers/?fo=json` for 5 minutes (`max-age=300`), empty answers included, so the 30s and 60s refetches got the same cached empty listing back. That's how the 2026-12-07 `ingest-cron` run failed. Retries now add a `nocache=<timestamp>` query parameter, which misses the cache and reaches loc.gov
+- LoC: retry 502, 503 and 504 responses the way 429s already were. loc.gov answers "We're swamped and our servers are down" (503) under load, and that used to fail the source at once
+- `ingest-cron`: a source that errors or unexpectedly returns 0 jobs gets one more try 5 minutes after the first pass, and the run exits non-zero only if it fails again
+
 ## 2026-12-04
 
 - Fix the Job Postings structured data Search Console flagged (missing `jobLocation` and `datePosted`, which kept job pages out of Google's job search). On the 439 open jobs, 400 now get complete JobPosting markup; the rest get none rather than invalid markup

@@ -79,13 +79,29 @@ class _FakeSession:
         pass
 
 
-def _patch_main(monkeypatch, results: dict[str, SyncRunResult]) -> None:
-    """Run main() without settings, a database or any sources."""
+def _patch_main(monkeypatch, *passes: dict[str, SyncRunResult]) -> list:
+    """Run main() without settings, a database or any sources.
+
+    Each run_all_sources call returns the next of ``passes`` (the last one
+    repeats). Returns the list of (registry names, sleep) calls made.
+    """
+    calls: list = []
+    names = list(passes[0])
     monkeypatch.setattr(cron_ingest, "Settings", lambda: None)
     monkeypatch.setattr(cron_ingest, "get_engine", _FakeEngine)
     monkeypatch.setattr(cron_ingest, "sessionmaker", lambda **kwargs: _FakeSession)
-    monkeypatch.setattr(cron_ingest, "build_registry", lambda settings: {})
-    monkeypatch.setattr(cron_ingest, "run_all_sources", lambda session, registry, client: results)
+    monkeypatch.setattr(
+        cron_ingest, "build_registry", lambda settings: {name: object() for name in names}
+    )
+
+    def fake_run_all(session, registry, client):
+        calls.append(sorted(registry))
+        result = passes[min(len(calls), len(passes)) - 1]
+        return {name: result[name] for name in registry}
+
+    monkeypatch.setattr(cron_ingest, "run_all_sources", fake_run_all)
+    monkeypatch.setattr(cron_ingest.time, "sleep", lambda s: calls.append(("sleep", s)))
+    return calls
 
 
 def test_main_exits_nonzero_when_house_saa_is_empty(monkeypatch):
@@ -100,3 +116,43 @@ def test_main_exits_nonzero_when_house_saa_is_empty(monkeypatch):
     with pytest.raises(SystemExit) as excinfo:
         cron_ingest.main()
     assert excinfo.value.code == 1
+
+
+def test_main_retries_failed_sources_once_and_succeeds(monkeypatch):
+    first = {
+        "senate-webscribble": SyncRunResult(status="success", jobs_found=100),
+        "loc-careers": SyncRunResult(status="empty"),
+        "csod-uscp": SyncRunResult(status="success", jobs_found=8),
+    }
+    second = {**first, "loc-careers": SyncRunResult(status="success", jobs_found=17)}
+    calls = _patch_main(monkeypatch, first, second)
+
+    cron_ingest.main()  # no SystemExit
+
+    assert calls == [
+        ["csod-uscp", "loc-careers", "senate-webscribble"],
+        ("sleep", cron_ingest.RETRY_PASS_DELAY_SECONDS),
+        ["loc-careers"],
+    ]
+
+
+def test_main_exits_nonzero_when_retry_also_fails(monkeypatch):
+    calls = _patch_main(
+        monkeypatch,
+        {
+            "senate-webscribble": SyncRunResult(status="success", jobs_found=100),
+            "loc-careers": SyncRunResult(status="empty"),
+        },
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        cron_ingest.main()
+    assert excinfo.value.code == 1
+    assert calls[-1] == ["loc-careers"]
+
+
+def test_main_skips_retry_pass_when_nothing_fails(monkeypatch):
+    calls = _patch_main(
+        monkeypatch, {"senate-webscribble": SyncRunResult(status="success", jobs_found=100)}
+    )
+    cron_ingest.main()
+    assert calls == [["senate-webscribble"]]
