@@ -8,6 +8,7 @@ with INSTALL_CHROMIUM=1).
 
 import logging
 import sys
+import time
 from pathlib import Path
 
 import httpx
@@ -49,6 +50,11 @@ ALLOW_EMPTY = {
     "cbo-bizmerlin",
     "house-hvaps",
 }
+
+# Sources that fail are run once more at the end, after this wait. loc.gov in
+# particular has bad spells of a few minutes (empty listings, 503s) that
+# outlast an adapter's own retries; on 2026-12-07 it was empty for ~3 minutes.
+RETRY_PASS_DELAY_SECONDS = 300.0
 
 
 def build_registry(settings: Settings):
@@ -105,6 +111,17 @@ def main():
     try:
         with httpx.Client(timeout=60.0) as client:
             results = run_all_sources(session, registry, client)
+            retry = failed_sources(results)
+            if retry:
+                logger.warning(
+                    "Retrying %s in %.0fs", ", ".join(retry), RETRY_PASS_DELAY_SECONDS
+                )
+                time.sleep(RETRY_PASS_DELAY_SECONDS)
+                results.update(
+                    run_all_sources(
+                        session, {name: registry[name] for name in retry}, client
+                    )
+                )
     finally:
         session.close()
         engine.dispose()

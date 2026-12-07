@@ -27,11 +27,18 @@ MAX_PAGES = 10
 DETAIL_DELAY_SECONDS = 1.0
 # Under load loc.gov sometimes stalls mid-response; fail fast and retry.
 REQUEST_TIMEOUT_SECONDS = 20.0
+# 429 is rate limiting; 502/503/504 are loc.gov's "We're swamped and our
+# servers are down" pages, which usually clear within a minute.
+RETRYABLE_STATUS = {429, 502, 503, 504}
 # loc.gov occasionally answers the listing with a 200 and no results while it
 # is struggling (it did on 2026-11-27, when the same listing had 17 jobs an hour
 # later). The library always has openings, so wait and refetch before
 # reporting an empty source.
 EMPTY_LISTING_RETRY_DELAYS = (30.0, 60.0)
+# Cloudflare caches the listing for 5 minutes (Cache-Control: max-age=300),
+# empty answers included, so a plain refetch gets the same cached empty
+# listing back. Retries add a throwaway query parameter to reach loc.gov itself.
+CACHE_BUSTER_PARAM = "nocache"
 
 # Titles end with the vacancy number in a few spellings:
 # "(Vacancy#: VAR003371)", "(Vacancy#:VAR003462)", "(Vacancy#VAR003461)"
@@ -56,7 +63,7 @@ class LocAdapter:
                 break
             logger.warning("LOC listing returned no results; retrying in %.0fs", delay)
             time.sleep(delay)
-            results = _fetch_listing(client)
+            results = _fetch_listing(client, bust_cache=True)
 
         jobs = parse_results(results)
         detailed = jobs if self.max_details is None else jobs[: self.max_details]
@@ -70,16 +77,21 @@ class LocAdapter:
         return jobs
 
 
-def _fetch_listing(client: httpx.Client) -> list[dict]:
+def _fetch_listing(client: httpx.Client, bust_cache: bool = False) -> list[dict]:
     results: list[dict] = []
     url = LISTING_URL
     for _ in range(MAX_PAGES):
-        data = _get_json(client, url)
+        data = _get_json(client, _cache_busted(url) if bust_cache else url)
         results.extend(data.get("results") or [])
         url = (data.get("pagination") or {}).get("next")
         if not url:
             break
     return results
+
+
+def _cache_busted(url: str) -> str:
+    stamp = time.time_ns()
+    return f"{url}{'&' if '?' in url else '?'}{CACHE_BUSTER_PARAM}={stamp}"
 
 
 def _get_json(client: httpx.Client, url: str, retries: int = 3) -> dict:
@@ -93,7 +105,7 @@ def _get_json(client: httpx.Client, url: str, retries: int = 3) -> dict:
                 raise
             time.sleep(2.0 ** (attempt + 2))
             continue
-        if resp.status_code == 429 and not last:
+        if resp.status_code in RETRYABLE_STATUS and not last:
             time.sleep(_retry_delay(resp, attempt))
             continue
         resp.raise_for_status()

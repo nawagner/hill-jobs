@@ -4,7 +4,13 @@ from pathlib import Path
 
 import httpx
 
-from app.ingest.adapters.loc import LISTING_URL, LocAdapter, apply_detail, parse_results
+from app.ingest.adapters.loc import (
+    CACHE_BUSTER_PARAM,
+    LISTING_URL,
+    LocAdapter,
+    apply_detail,
+    parse_results,
+)
 from app.schemas.ingest import SourceJob
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "loc"
@@ -157,6 +163,30 @@ def test_fetch_jobs_retries_dropped_connection(monkeypatch):
     assert jobs[0].salary_min == 143_913.00
 
 
+def test_fetch_jobs_retries_listing_503(monkeypatch):
+    """loc.gov serves a 503 "we're swamped" page under load; retry the listing."""
+    sleeps: list[float] = []
+    monkeypatch.setattr("app.ingest.adapters.loc.time.sleep", sleeps.append)
+    results = _listing()["results"][:1]
+    listing_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal listing_calls
+        if str(request.url) == LISTING_URL:
+            listing_calls += 1
+            if listing_calls == 1:
+                return httpx.Response(503, text="<html>Service-Unavailable</html>")
+            return httpx.Response(200, json={"results": results, "pagination": {"next": None}})
+        return httpx.Response(200, json=_detail())
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        jobs = LocAdapter(detail_delay=0).fetch_jobs(client)
+
+    assert listing_calls == 2
+    assert sleeps == [4.0]
+    assert len(jobs) == 1
+
+
 def test_fetch_jobs_max_details_limits_detail_requests():
     """The live test caps detail fetches; every listing is still returned."""
     detail_calls = 0
@@ -182,11 +212,17 @@ def test_fetch_jobs_retries_empty_listing(monkeypatch):
     monkeypatch.setattr("app.ingest.adapters.loc.time.sleep", sleeps.append)
     listing_calls = 0
 
+    listing_urls: list[str] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal listing_calls
-        if str(request.url) == LISTING_URL:
+        if request.url.path == "/careers/":
             listing_calls += 1
-            results = [] if listing_calls == 1 else _listing()["results"]
+            listing_urls.append(str(request.url))
+            # Like Cloudflare: the plain URL keeps serving the cached empty
+            # listing; only a cache-busted URL reaches loc.gov.
+            busted = CACHE_BUSTER_PARAM in request.url.params
+            results = _listing()["results"] if busted else []
             return httpx.Response(200, json={"results": results, "pagination": {"next": None}})
         return httpx.Response(200, json=_detail())
 
@@ -194,6 +230,8 @@ def test_fetch_jobs_retries_empty_listing(monkeypatch):
         jobs = LocAdapter(detail_delay=0).fetch_jobs(client)
 
     assert listing_calls == 2
+    assert listing_urls[0] == LISTING_URL
+    assert listing_urls[1].startswith(LISTING_URL + "&nocache=")
     assert sleeps == [30.0]
     assert len(jobs) == 6
 
