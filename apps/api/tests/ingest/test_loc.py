@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
+import pytest
 
 from app.ingest.adapters.loc import (
     CACHE_BUSTER_PARAM,
@@ -163,8 +164,10 @@ def test_fetch_jobs_retries_dropped_connection(monkeypatch):
     assert jobs[0].salary_min == 143_913.00
 
 
-def test_fetch_jobs_retries_listing_503(monkeypatch):
-    """loc.gov serves a 503 "we're swamped" page under load; retry the listing."""
+@pytest.mark.parametrize("status", [503, 525])
+def test_fetch_jobs_retries_listing_5xx(monkeypatch, status):
+    """loc.gov serves a 503 "we're swamped" page under load, and Cloudflare a 525
+    while loc.gov is unreachable; retry the listing."""
     sleeps: list[float] = []
     monkeypatch.setattr("app.ingest.adapters.loc.time.sleep", sleeps.append)
     results = _listing()["results"][:1]
@@ -175,7 +178,7 @@ def test_fetch_jobs_retries_listing_503(monkeypatch):
         if str(request.url) == LISTING_URL:
             listing_calls += 1
             if listing_calls == 1:
-                return httpx.Response(503, text="<html>Service-Unavailable</html>")
+                return httpx.Response(status, text="<html>Service-Unavailable</html>")
             return httpx.Response(200, json={"results": results, "pagination": {"next": None}})
         return httpx.Response(200, json=_detail())
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-14
+
+- LoC: retry Cloudflare's 520-526 "origin unreachable" errors like 503s. On 2026-12-13 and 12-14 the listing answered 525 at about 10:07 UTC, which failed the source at once
+- `ingest-cron`: retry failed sources up to three times (5, 20 and 45 minutes after the first pass) instead of once at 5 minutes. On 2026-12-14 loc.gov was still answering 503 at the 5-minute retry, and the run exited non-zero
+
 ## 2026-12-07
 
 - Fix the LoC empty-listing retry from 2026-11-27, which couldn't work: Cloudflare caches `loc.gov/careers/?fo=json` for 5 minutes (`max-age=300`), empty answers included, so the 30s and 60s refetches got the same cached empty listing back. That's how the 2026-12-07 `ingest-cron` run failed. Retries now add a `nocache=<timestamp>` query parameter, which misses the cache and reaches loc.gov
