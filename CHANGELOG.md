@@ -2,8 +2,9 @@
 
 ## 2026-12-14
 
-- LoC: retry Cloudflare's 520-526 "origin unreachable" errors like 503s. On 2026-12-13 and 12-14 the listing answered 525 at about 10:07 UTC, which failed the source at once
-- `ingest-cron`: retry failed sources up to three times (5, 20 and 45 minutes after the first pass) instead of once at 5 minutes. On 2026-12-14 loc.gov was still answering 503 at the 5-minute retry, and the run exited non-zero
+- LoC: retry Cloudflare's 520-526 errors (no good answer from loc.gov) like 503s. On 2026-12-13 and 12-14 the listing answered 525 at about 10:07 UTC, which failed the source at once
+- `ingest-cron`: retry failed sources up to three times, waiting 5, 15 and 25 minutes before each retry pass, instead of once after 5 minutes. On 2026-12-14 loc.gov was still answering 503 at the 5-minute retry, and the run exited non-zero
+- Ingest: roll back the session when a source fails, so a database error in one source no longer fails every source after it, and check pooled connections before use (`pool_pre_ping`), since the cron now waits up to 25 minutes between passes
 
 ## 2026-12-07
 

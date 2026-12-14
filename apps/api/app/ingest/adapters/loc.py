@@ -29,8 +29,8 @@ DETAIL_DELAY_SECONDS = 1.0
 REQUEST_TIMEOUT_SECONDS = 20.0
 # 429 is rate limiting; 502/503/504 are loc.gov's "We're swamped and our
 # servers are down" pages, which usually clear within a minute. 520-526 are
-# Cloudflare's "origin unreachable" errors: on 2026-12-13 and 12-14 the listing
-# answered 525 (TLS handshake with loc.gov failed) while loc.gov restarted.
+# Cloudflare's errors for a bad or missing answer from loc.gov: on 2026-12-13
+# and 12-14 the listing answered 525 (TLS handshake with loc.gov failed).
 RETRYABLE_STATUS = {429, 502, 503, 504, *range(520, 527)}
 # loc.gov occasionally answers the listing with a 200 and no results while it
 # is struggling (it did on 2026-11-27, when the same listing had 17 jobs an hour

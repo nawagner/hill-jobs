@@ -54,7 +54,8 @@ ALLOW_EMPTY = {
 # Sources that fail are run again at the end, after each of these waits, until
 # they succeed. loc.gov in particular has bad spells that outlast an adapter's
 # own retries: empty for ~3 minutes on 2026-12-07, and Cloudflare 525s then 503s
-# for over 8 minutes on 2026-12-13 and 12-14. The waits add up to 45 minutes.
+# for over 8 minutes on 2026-12-13 and 12-14. The waits add up to 45 minutes,
+# plus the time each retry pass itself takes.
 RETRY_PASS_DELAYS_SECONDS = (300.0, 900.0, 1500.0)
 
 
