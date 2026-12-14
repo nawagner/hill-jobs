@@ -51,10 +51,12 @@ ALLOW_EMPTY = {
     "house-hvaps",
 }
 
-# Sources that fail are run once more at the end, after this wait. loc.gov in
-# particular has bad spells of a few minutes (empty listings, 503s) that
-# outlast an adapter's own retries; on 2026-12-07 it was empty for ~3 minutes.
-RETRY_PASS_DELAY_SECONDS = 300.0
+# Sources that fail are run again at the end, after each of these waits, until
+# they succeed. loc.gov in particular has bad spells that outlast an adapter's
+# own retries: empty for ~3 minutes on 2026-12-07, and Cloudflare 525s then 503s
+# for over 8 minutes on 2026-12-13 and 12-14. The waits add up to 45 minutes,
+# plus the time each retry pass itself takes.
+RETRY_PASS_DELAYS_SECONDS = (300.0, 900.0, 1500.0)
 
 
 def build_registry(settings: Settings):
@@ -111,12 +113,12 @@ def main():
     try:
         with httpx.Client(timeout=60.0) as client:
             results = run_all_sources(session, registry, client)
-            retry = failed_sources(results)
-            if retry:
-                logger.warning(
-                    "Retrying %s in %.0fs", ", ".join(retry), RETRY_PASS_DELAY_SECONDS
-                )
-                time.sleep(RETRY_PASS_DELAY_SECONDS)
+            for delay in RETRY_PASS_DELAYS_SECONDS:
+                retry = failed_sources(results)
+                if not retry:
+                    break
+                logger.warning("Retrying %s in %.0fs", ", ".join(retry), delay)
+                time.sleep(delay)
                 results.update(
                     run_all_sources(
                         session, {name: registry[name] for name in retry}, client

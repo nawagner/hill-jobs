@@ -86,6 +86,9 @@ def run_all_sources(
             )
         except Exception as e:
             logger.exception("Source %s failed: %s", name, e)
+            # A database error leaves the session unusable until rolled back,
+            # which would also fail every source after this one.
+            session.rollback()
             sync_run.status = "error"
             sync_run.finished_at = datetime.now(timezone.utc)
             sync_run.error_message = str(e)

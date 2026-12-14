@@ -96,7 +96,8 @@ def _patch_main(monkeypatch, *passes: dict[str, SyncRunResult]) -> list:
 
     def fake_run_all(session, registry, client):
         calls.append(sorted(registry))
-        result = passes[min(len(calls), len(passes)) - 1]
+        runs = sum(1 for c in calls if isinstance(c, list))
+        result = passes[min(runs, len(passes)) - 1]
         return {name: result[name] for name in registry}
 
     monkeypatch.setattr(cron_ingest, "run_all_sources", fake_run_all)
@@ -131,7 +132,29 @@ def test_main_retries_failed_sources_once_and_succeeds(monkeypatch):
 
     assert calls == [
         ["csod-uscp", "loc-careers", "senate-webscribble"],
-        ("sleep", cron_ingest.RETRY_PASS_DELAY_SECONDS),
+        ("sleep", cron_ingest.RETRY_PASS_DELAYS_SECONDS[0]),
+        ["loc-careers"],
+    ]
+
+
+def test_main_keeps_retrying_until_source_recovers(monkeypatch):
+    first = {
+        "senate-webscribble": SyncRunResult(status="success", jobs_found=100),
+        "loc-careers": SyncRunResult(status="error", error="525"),
+        "csod-uscp": SyncRunResult(status="empty"),
+    }
+    second = {**first, "csod-uscp": SyncRunResult(status="success", jobs_found=8)}
+    third = {**second, "loc-careers": SyncRunResult(status="success", jobs_found=20)}
+    calls = _patch_main(monkeypatch, first, second, third)
+
+    cron_ingest.main()  # no SystemExit
+
+    delays = cron_ingest.RETRY_PASS_DELAYS_SECONDS
+    assert calls == [
+        ["csod-uscp", "loc-careers", "senate-webscribble"],
+        ("sleep", delays[0]),
+        ["csod-uscp", "loc-careers"],
+        ("sleep", delays[1]),
         ["loc-careers"],
     ]
 
@@ -148,6 +171,8 @@ def test_main_exits_nonzero_when_retry_also_fails(monkeypatch):
         cron_ingest.main()
     assert excinfo.value.code == 1
     assert calls[-1] == ["loc-careers"]
+    sleeps = [c[1] for c in calls if c[0] == "sleep"]
+    assert sleeps == list(cron_ingest.RETRY_PASS_DELAYS_SECONDS)
 
 
 def test_main_skips_retry_pass_when_nothing_fails(monkeypatch):

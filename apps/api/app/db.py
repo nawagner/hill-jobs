@@ -14,7 +14,9 @@ def _get_url() -> str:
 
 
 def get_engine():
-    return create_engine(_get_url())
+    # pool_pre_ping: ingest-cron holds one session across retry passes up to
+    # 25 minutes apart, long enough for an idle connection to be dropped.
+    return create_engine(_get_url(), pool_pre_ping=True)
 
 
 def get_session():

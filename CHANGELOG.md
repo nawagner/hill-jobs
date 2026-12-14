@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-14
+
+- LoC: retry Cloudflare's 520-526 errors (no good answer from loc.gov) like 503s. On 2026-12-13 and 12-14 the listing answered 525 at about 10:07 UTC, which failed the source at once
+- `ingest-cron`: retry failed sources up to three times, waiting 5, 15 and 25 minutes before each retry pass, instead of once after 5 minutes. On 2026-12-14 loc.gov was still answering 503 at the 5-minute retry, and the run exited non-zero
+- Ingest: roll back the session when a source fails, so a database error in one source no longer fails every source after it, and check pooled connections before use (`pool_pre_ping`), since the cron now waits up to 25 minutes between passes
+
 ## 2026-12-07
 
 - Fix the LoC empty-listing retry from 2026-11-27, which couldn't work: Cloudflare caches `loc.gov/careers/?fo=json` for 5 minutes (`max-age=300`), empty answers included, so the 30s and 60s refetches got the same cached empty listing back. That's how the 2026-12-07 `ingest-cron` run failed. Retries now add a `nocache=<timestamp>` query parameter, which misses the cache and reaches loc.gov
