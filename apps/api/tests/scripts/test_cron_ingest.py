@@ -1,9 +1,11 @@
 import importlib.util
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from app.ingest.run_all import SyncRunResult
+from app.models.sync_runs import SourceSyncRun
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "cron_ingest.py"
 _spec = importlib.util.spec_from_file_location("cron_ingest", _SCRIPT)
@@ -181,3 +183,70 @@ def test_main_skips_retry_pass_when_nothing_fails(monkeypatch):
     )
     cron_ingest.main()
     assert calls == [["senate-webscribble"]]
+
+
+_OUTAGE = SyncRunResult(status="error", error="503", outage=True)
+
+
+def _add_run(session, name, age: timedelta, status="success"):
+    session.add(
+        SourceSyncRun(
+            source_system=name,
+            started_at=datetime.now(timezone.utc) - age,
+            status=status,
+        )
+    )
+    session.commit()
+
+
+def _main_with_db(monkeypatch, db_session, results):
+    _patch_main(monkeypatch, results)
+    monkeypatch.setattr(cron_ingest, "sessionmaker", lambda **kwargs: lambda: db_session)
+    cron_ingest.main()
+
+
+@pytest.mark.parametrize("missed_runs", [1, 2])
+def test_main_tolerates_outage_of_recently_synced_source(monkeypatch, db_session, missed_runs):
+    _add_run(db_session, "loc-careers", timedelta(days=missed_runs, hours=1))
+    _main_with_db(
+        monkeypatch,
+        db_session,
+        {
+            "senate-webscribble": SyncRunResult(status="success", jobs_found=85),
+            "loc-careers": _OUTAGE,
+        },
+    )  # no SystemExit
+
+
+def test_main_fails_on_third_day_of_outage(monkeypatch, db_session):
+    _add_run(db_session, "loc-careers", timedelta(days=3))
+    # Failed runs since then, and another source's success, don't count.
+    _add_run(db_session, "loc-careers", timedelta(days=1), status="error")
+    _add_run(db_session, "senate-webscribble", timedelta(days=1))
+    with pytest.raises(SystemExit) as excinfo:
+        _main_with_db(monkeypatch, db_session, {"loc-careers": _OUTAGE})
+    assert excinfo.value.code == 1
+
+
+@pytest.mark.parametrize(
+    "result",
+    [SyncRunResult(status="error", error="403"), SyncRunResult(status="empty")],
+)
+def test_main_fails_at_once_when_not_an_outage(monkeypatch, db_session, result):
+    _add_run(db_session, "loc-careers", timedelta(days=1))
+    with pytest.raises(SystemExit):
+        _main_with_db(monkeypatch, db_session, {"loc-careers": result})
+
+
+def test_main_fails_for_other_source_during_tolerated_outage(monkeypatch, db_session, caplog):
+    _add_run(db_session, "loc-careers", timedelta(days=1))
+    with pytest.raises(SystemExit):
+        _main_with_db(
+            monkeypatch,
+            db_session,
+            {
+                "loc-careers": _OUTAGE,
+                "senate-webscribble": SyncRunResult(status="error", error="bad JSON"),
+            },
+        )
+    assert "Sources failed or returned no jobs: senate-webscribble" in caplog.messages

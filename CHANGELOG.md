@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-26
+
+- `ingest-cron`: a source whose site is down (5xx, 429, timeout or dropped connection) after every retry no longer fails the run if it synced in the last 60 hours; it's logged as a warning and picked up by the next daily run. A third daily miss in a row, or any other error, still exits non-zero. On 2026-12-26 loc.gov answered 503, 520 and 525 for the whole 45-minute retry window and was still failing 20 minutes later, so the run was marked crashed although the other 13 sources had synced
+
 ## 2026-12-14
 
 - LoC: retry Cloudflare's 520-526 errors (no good answer from loc.gov) like 503s. On 2026-12-13 and 12-14 the listing answered 525 at about 10:07 UTC, which failed the source at once

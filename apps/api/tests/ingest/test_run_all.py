@@ -1,8 +1,9 @@
 from datetime import datetime, timezone
 
 import httpx
+import pytest
 
-from app.ingest.run_all import run_all_sources
+from app.ingest.run_all import is_outage, run_all_sources
 from app.ingest.upsert_jobs import upsert_jobs
 from app.models.jobs import Job
 from app.models.sync_runs import SourceSyncRun
@@ -198,3 +199,38 @@ def test_authoritative_empty_fetches_close_stale_jobs(db_session):
     assert latest.status == "success"
     assert latest.jobs_found == 0
     assert latest.jobs_closed == 1
+
+
+def _status_error(status: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("GET", "https://example.com/jobs")
+    return httpx.HTTPStatusError(
+        str(status), request=request, response=httpx.Response(status, request=request)
+    )
+
+
+@pytest.mark.parametrize(
+    "error, expected",
+    [
+        (_status_error(503), True),
+        (_status_error(520), True),
+        (_status_error(525), True),
+        (_status_error(429), True),
+        (httpx.ReadTimeout("stalled"), True),
+        (httpx.ConnectError("refused"), True),
+        (_status_error(401), False),
+        (_status_error(403), False),
+        (_status_error(404), False),
+        (ValueError("not JSON"), False),
+        (RuntimeError("scrape failed"), False),
+    ],
+)
+def test_outage_is_recorded_on_the_result(db_session, error, expected):
+    class _Adapter:
+        def fetch_jobs(self, client):
+            raise error
+
+    assert is_outage(error) is expected
+    with httpx.Client() as client:
+        result = run_all_sources(db_session, {"src": _Adapter()}, client)["src"]
+    assert result.status == "error"
+    assert result.outage is expected

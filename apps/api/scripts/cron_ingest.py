@@ -9,10 +9,12 @@ with INSTALL_CHROMIUM=1).
 import logging
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select
+from sqlalchemy.orm import Session as DbSession, sessionmaker
 
 # Make `app` importable when run as `python scripts/cron_ingest.py`.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -36,6 +38,7 @@ from app.ingest.adapters.manual import ManualAdapter
 from app.ingest.adapters.senate import SenateAdapter
 from app.ingest.adapters.usajobs import UsajobsAdapter, GAO_CONFIG, GPO_CONFIG
 from app.ingest.run_all import SyncRunResult, run_all_sources
+from app.models.sync_runs import SourceSyncRun
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -57,6 +60,13 @@ ALLOW_EMPTY = {
 # for over 8 minutes on 2026-12-13 and 12-14. The waits add up to 45 minutes,
 # plus the time each retry pass itself takes.
 RETRY_PASS_DELAYS_SECONDS = (300.0, 900.0, 1500.0)
+
+# A source whose site is still down after every retry only fails the run if it
+# hasn't synced for this long. No retry window outlasts every outage (loc.gov
+# was down for over an hour on 2026-12-26), and a missed day costs little: the
+# source's open jobs stay open and the next daily run catches up. 60 hours lets
+# two daily runs in a row miss (as on 2026-12-13 and 12-14) and fails the third.
+OUTAGE_GRACE = timedelta(hours=60)
 
 
 def build_registry(settings: Settings):
@@ -101,6 +111,25 @@ def failed_sources(results: dict[str, SyncRunResult]) -> list[str]:
     ]
 
 
+def tolerated_outages(
+    session: DbSession, results: dict[str, SyncRunResult], now: datetime
+) -> list[str]:
+    """Failed sources whose site is down but that synced within OUTAGE_GRACE."""
+    down = [name for name in failed_sources(results) if results[name].outage]
+    if not down:
+        return []
+    recently_synced = set(
+        session.scalars(
+            select(SourceSyncRun.source_system).where(
+                SourceSyncRun.source_system.in_(down),
+                SourceSyncRun.status == "success",
+                SourceSyncRun.started_at >= now - OUTAGE_GRACE,
+            )
+        )
+    )
+    return [name for name in down if name in recently_synced]
+
+
 def main():
     settings = Settings()
     engine = get_engine()
@@ -124,6 +153,7 @@ def main():
                         session, {name: registry[name] for name in retry}, client
                     )
                 )
+        tolerated = tolerated_outages(session, results, datetime.now(timezone.utc))
     finally:
         session.close()
         engine.dispose()
@@ -134,7 +164,13 @@ def main():
             status += f" error={r.error}"
         print(status)
 
-    failures = failed_sources(results)
+    if tolerated:
+        logger.warning(
+            "Site down, skipped until the next run (last synced within %.0fh): %s",
+            OUTAGE_GRACE.total_seconds() / 3600,
+            ", ".join(tolerated),
+        )
+    failures = [name for name in failed_sources(results) if name not in tolerated]
     if failures:
         logger.error("Sources failed or returned no jobs: %s", ", ".join(failures))
         sys.exit(1)
