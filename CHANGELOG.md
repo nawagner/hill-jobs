@@ -3,6 +3,8 @@
 ## 2026-12-26
 
 - `ingest-cron`: a source whose site is down (5xx, 429, timeout or dropped connection) after every retry no longer fails the run if it synced in the last 60 hours; it's logged as a warning and picked up by the next daily run. A third daily miss in a row, or any other error, still exits non-zero. On 2026-12-26 loc.gov answered 503, 520 and 525 for the whole 45-minute retry window and was still failing 20 minutes later, so the run was marked crashed although the other 13 sources had synced
+- Live scrape tests: stop failing when the House CAO has no openings. It had none from 2026-12-01 to 12-10, which failed 3 CI runs although the scraper was right. The "has jobs" and "has details" checks moved to Green & Gold, on the same host, which always has openings
+- Live scrape tests: run the CSOD ones on machines with a different Chromium build than Playwright pins (new `CSOD_CHROMIUM_PATH` setting, unset in production), and skip the HVAPS ones where there's no `GMAIL_APP_PASSWORD`. In GitHub Actions a missing password still fails them
 
 ## 2026-12-14
 

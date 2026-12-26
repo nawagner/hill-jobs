@@ -114,7 +114,11 @@ class CsodAdapter:
         """
         listing_url = f"{self.config.base_url}{self.config.listing_path}"
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
+            # CSOD_CHROMIUM_PATH points at a Chromium that's already installed,
+            # for machines without the exact build this Playwright version pins.
+            browser = p.chromium.launch(
+                headless=True, executable_path=os.environ.get("CSOD_CHROMIUM_PATH") or None
+            )
             page = browser.new_page()
             try:
                 jobs = self._scrape_listing(page, listing_url)

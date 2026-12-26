@@ -116,3 +116,5 @@ Update `CHANGELOG.md` at the repo root when making major changes (new adapters, 
 ```bash
 cd apps/api && uv run pytest tests/ -v
 ```
+
+`tests/ingest/test_live_scrape.py` hits the real job sites and takes 5 to 10 minutes, mostly the Senate's rate-limit pauses. If Playwright's own Chromium isn't installed, set `CSOD_CHROMIUM_PATH` to another Chromium for the CSOD scraper (Claude Code's cloud containers are detected automatically). The HVAPS tests need `GMAIL_APP_PASSWORD` and are skipped without it, except in GitHub Actions, where they fail.
