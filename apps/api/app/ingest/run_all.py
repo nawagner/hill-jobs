@@ -22,6 +22,21 @@ class SyncRunResult:
     skipped: int = 0
     closed: int = 0
     error: str | None = None
+    # The error was the source's site being down or unreachable (see is_outage),
+    # not something wrong on our side.
+    outage: bool = False
+
+
+def is_outage(error: Exception) -> bool:
+    """Whether a source failed because its site is down, overloaded or unreachable.
+
+    A 4xx (blocked, moved, bad API key), a parse error or a database error is
+    not an outage: those don't clear up by waiting.
+    """
+    if isinstance(error, httpx.HTTPStatusError):
+        status = error.response.status_code
+        return status == 429 or status >= 500
+    return isinstance(error, httpx.TransportError)
 
 
 def run_all_sources(
@@ -94,6 +109,8 @@ def run_all_sources(
             sync_run.error_message = str(e)
             session.commit()
 
-            results[name] = SyncRunResult(status="error", error=str(e))
+            results[name] = SyncRunResult(
+                status="error", error=str(e), outage=is_outage(e)
+            )
 
     return results

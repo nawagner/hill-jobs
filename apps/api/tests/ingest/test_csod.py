@@ -506,6 +506,31 @@ def _use_listing(monkeypatch, search_body, items):
     return loaded
 
 
+@pytest.mark.parametrize(
+    "env, expected", [(None, None), ("", None), ("/opt/chromium", "/opt/chromium")]
+)
+def test_fetch_jobs_uses_chromium_path_from_env(monkeypatch, env, expected):
+    launched: list[dict] = []
+
+    @contextmanager
+    def fake_sync_playwright():
+        def launch(**kwargs):
+            launched.append(kwargs)
+            return _FakeBrowser(_FakePage())
+
+        yield SimpleNamespace(chromium=SimpleNamespace(launch=launch))
+
+    monkeypatch.setattr(csod, "sync_playwright", fake_sync_playwright)
+    _use_listing(monkeypatch, _search_body(0), [])
+    if env is None:
+        monkeypatch.delenv("CSOD_CHROMIUM_PATH", raising=False)
+    else:
+        monkeypatch.setenv("CSOD_CHROMIUM_PATH", env)
+
+    CsodAdapter(HOUSE_CLERK_CONFIG).fetch_jobs(None)
+    assert launched == [{"headless": True, "executable_path": expected}]
+
+
 def test_empty_is_authoritative():
     assert getattr(CsodAdapter, "empty_is_authoritative", None) is True
 

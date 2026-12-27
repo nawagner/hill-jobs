@@ -4,6 +4,9 @@ Run with:  pytest -m live
 These will fail if a site is down or changed its structure.
 """
 
+import os
+from pathlib import Path
+
 import pytest
 import httpx
 
@@ -11,7 +14,12 @@ from app.ingest.adapters.senate import SenateAdapter
 from app.ingest.adapters.loc import LocAdapter
 from app.ingest.adapters.house_dems_resumebank import HouseDemsResumebankAdapter
 from app.ingest.adapters.cbo_bizmerlin import CboBizmerlinAdapter
-from app.ingest.adapters.csod import CsodAdapter, HOUSE_CAO_CONFIG, USCP_CONFIG
+from app.ingest.adapters.csod import (
+    CsodAdapter,
+    HOUSE_CAO_CONFIG,
+    HOUSE_GREEN_GOLD_CONFIG,
+    USCP_CONFIG,
+)
 from app.ingest.adapters.hvaps_email import HvapsEmailAdapter
 
 pytestmark = pytest.mark.live
@@ -44,12 +52,29 @@ def house_dems_jobs(http_client):
 
 
 @pytest.fixture(scope="module")
-def csod_house_cao_jobs(http_client):
+def csod_chromium():
+    """Use the Chromium that Claude Code's cloud containers link in
+    PLAYWRIGHT_BROWSERS_PATH, which may not be the build Playwright pins.
+    Elsewhere there's no such link and Playwright's own build is used."""
+    linked = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")) / "chromium"
+    with pytest.MonkeyPatch.context() as mp:
+        if linked.is_absolute() and linked.is_file() and not os.environ.get("CSOD_CHROMIUM_PATH"):
+            mp.setenv("CSOD_CHROMIUM_PATH", str(linked))
+        yield
+
+
+@pytest.fixture(scope="module")
+def csod_house_cao_jobs(http_client, csod_chromium):
     return CsodAdapter(HOUSE_CAO_CONFIG).fetch_jobs(http_client)
 
 
 @pytest.fixture(scope="module")
-def csod_uscp_jobs(http_client):
+def csod_green_gold_jobs(http_client, csod_chromium):
+    return CsodAdapter(HOUSE_GREEN_GOLD_CONFIG).fetch_jobs(http_client)
+
+
+@pytest.fixture(scope="module")
+def csod_uscp_jobs(http_client, csod_chromium):
     return CsodAdapter(USCP_CONFIG).fetch_jobs(http_client)
 
 
@@ -128,22 +153,36 @@ def test_cbo_fields(cbo_jobs):
 # ── CSOD House CAO ─────────────────────────────────────────────────────
 
 
-def test_csod_house_cao_got_jobs(csod_house_cao_jobs):
-    assert len(csod_house_cao_jobs) > 0, "CSOD House CAO returned no jobs"
+def test_csod_house_cao_loads(csod_house_cao_jobs):
+    """The CAO sometimes has no openings (none from 2026-12-01 to 12-10), so an
+    empty list is fine: the adapter raises unless the site itself reports 0."""
+    for job in csod_house_cao_jobs:
+        assert job.title
+        assert job.source_job_id
+        assert job.source_url
+        assert job.source_system == "csod-house-cao"
 
 
-def test_csod_house_cao_fields(csod_house_cao_jobs):
-    job = csod_house_cao_jobs[0]
+# ── CSOD House Green & Gold ────────────────────────────────────────────
+# Same host as the CAO, Clerk and SAA sites, but it always has openings.
+
+
+def test_csod_green_gold_got_jobs(csod_green_gold_jobs):
+    assert len(csod_green_gold_jobs) > 0, "CSOD Green & Gold returned no jobs"
+
+
+def test_csod_green_gold_fields(csod_green_gold_jobs):
+    job = csod_green_gold_jobs[0]
     assert job.title
     assert job.source_job_id
     assert job.source_url
-    assert job.source_system == "csod-house-cao"
+    assert job.source_system == "csod-house-green-gold"
 
 
-def test_csod_house_cao_enriched(csod_house_cao_jobs):
+def test_csod_green_gold_enriched(csod_green_gold_jobs):
     """At least one job should have description from the detail page."""
-    enriched = [j for j in csod_house_cao_jobs if j.description_text]
-    assert len(enriched) > 0, "No CAO jobs got detail enrichment"
+    enriched = [j for j in csod_green_gold_jobs if j.description_text]
+    assert len(enriched) > 0, "No Green & Gold jobs got detail enrichment"
 
 
 # ── CSOD USCP ──────────────────────────────────────────────────────────
@@ -164,7 +203,19 @@ def test_csod_uscp_fields(csod_uscp_jobs):
 
 
 @pytest.fixture(scope="module")
-def hvaps_jobs(http_client):
+def gmail_password():
+    """The HVAPS inbox's app password. Skips without one, except in GitHub
+    Actions, where a missing secret must not turn these tests off unnoticed."""
+    password = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "")
+    if not password:
+        if os.environ.get("GITHUB_ACTIONS"):
+            pytest.fail("GMAIL_APP_PASSWORD secret is missing or empty")
+        pytest.skip("GMAIL_APP_PASSWORD not set")
+    return password
+
+
+@pytest.fixture(scope="module")
+def hvaps_jobs(http_client, gmail_password):
     return HvapsEmailAdapter().fetch_jobs(http_client)
 
 
@@ -202,19 +253,15 @@ def test_hvaps_has_mem_ids(hvaps_jobs):
 
 
 @pytest.fixture(scope="module")
-def hvaps_email_metadata():
+def hvaps_email_metadata(gmail_password):
     """Raw email metadata from the inbox — checks format without parsing PDFs."""
     import imaplib
     import email as emaillib
-    import os
 
     user = os.environ.get("GMAIL_ADDRESS", "")
-    pw = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "")
-    if not pw:
-        pytest.skip("GMAIL_APP_PASSWORD not set")
 
     mail = imaplib.IMAP4_SSL("imap.gmail.com")
-    mail.login(user, pw)
+    mail.login(user, gmail_password)
     mail.select("INBOX", readonly=True)
 
     status, data = mail.search(
