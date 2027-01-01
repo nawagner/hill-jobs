@@ -600,3 +600,34 @@ def test_similar_jobs_lists_a_repeated_posting_once(test_client, db_session):
 
 def test_similar_jobs_unknown_slug_is_404(test_client, db_session):
     assert test_client.get("/api/jobs/nope/similar").status_code == 404
+
+
+def test_misspelled_search_returns_corrected_results(test_client, db_session):
+    _seed_jobs(db_session)
+    data = test_client.get("/api/jobs", params={"q": "enginere"}).json()
+    assert data["corrected_query"] == "engineer"
+    assert [j["slug"] for j in data["items"]] == ["senate-101"]
+
+
+def test_search_reports_no_correction_when_it_has_none(test_client, db_session):
+    _seed_jobs(db_session)
+    assert test_client.get("/api/jobs", params={"q": "engineer"}).json()["corrected_query"] is None
+    # Spelled right, but the filters leave nothing; and a fix that the filters leave empty
+    for q in ("engineer", "enginere"):
+        data = test_client.get("/api/jobs", params={"q": q, "role_kind": "legal"}).json()
+        assert (data["total"], data["corrected_query"]) == (0, None)
+
+
+def test_job_detail_removes_unsafe_html(test_client, db_session):
+    _seed_jobs(db_session)
+    job = db_session.query(Job).filter_by(slug="senate-closed").one()
+    job.description_html = (
+        '<p style="color:red" onclick="steal()">Duties<script>steal()</script></p>'
+        '<ul><li><strong>Writing</strong></li></ul>'
+        '<a href="javascript:steal()">Apply</a> <a href="mailto:jobs@example.com">Email</a>'
+    )
+    db_session.commit()
+    html = test_client.get("/api/jobs/senate-closed").json()["description_html"]
+    assert "steal" not in html and "style" not in html
+    assert "<p>Duties</p><ul><li><strong>Writing</strong></li></ul>" in html
+    assert 'href="mailto:jobs@example.com"' in html

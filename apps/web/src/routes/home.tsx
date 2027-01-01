@@ -68,8 +68,9 @@ export function Home() {
 
   const effectiveCommittee = subcommittee || committee;
 
+  const correctedQuery = (!loading && results?.corrected_query) || "";
   const alertTo = alertLink({
-    q,
+    q: correctedQuery || q,
     role_kind: roleKind,
     organization,
     member,
@@ -209,6 +210,11 @@ export function Home() {
 
         {!loading && results && results.items.length > 0 && (
           <>
+            {correctedQuery && (
+              <p className="mb-4 text-sm text-slate-600 font-body">
+                No positions match “{q}”. Showing results for <strong>{correctedQuery}</strong>.
+              </p>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               {results.items.map((job) => (
                 <JobCard key={job.slug} job={job} />

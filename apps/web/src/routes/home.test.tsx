@@ -44,11 +44,11 @@ const mockJobs = {
   page_size: 20,
 };
 
-function mockFetchResponses() {
+function mockFetchResponses(overrides: object = {}) {
   vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : (input as Request).url;
     if (url.includes("/api/jobs?") || url.endsWith("/api/jobs")) {
-      return Promise.resolve(new Response(JSON.stringify(mockJobs)));
+      return Promise.resolve(new Response(JSON.stringify({ ...mockJobs, ...overrides })));
     }
     if (url.includes("/api/organizations")) {
       return Promise.resolve(new Response(JSON.stringify([
@@ -181,6 +181,22 @@ describe("Home", () => {
     expect(screen.getByRole("link", { name: "Subscribe to Job Alerts" })).toHaveAttribute(
       "href",
       "/subscribe?q=mcgovern",
+    );
+  });
+
+  it("says when it searched for a corrected spelling, and carries that to the alert", async () => {
+    mockFetchResponses({ corrected_query: "legislative assistant" });
+    render(
+      <MemoryRouter initialEntries={["/?q=legislative+assisant"]}>
+        <Home />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/No positions match “legislative assisant”/)).toHaveTextContent(
+      "Showing results for legislative assistant.",
+    );
+    expect(screen.getByRole("link", { name: "Get these by email" })).toHaveAttribute(
+      "href",
+      "/subscribe?q=legislative+assistant",
     );
   });
 });

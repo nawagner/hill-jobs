@@ -2,6 +2,11 @@
 
 ## 2027-01-01
 
+- Keyword search: list jobs with every search word in the title first, then the employer or location, then the description, newest first within each. Sorting by date alone put 34% of matching titles in the first 10 results on a week of real searches; this puts 96%
+- Keyword search: "intern" and "internship" now find the same jobs, and no longer jobs that only say "internal" or "international", which Postgres stems to "intern"
+- Keyword search: a misspelled search that finds nothing shows results for the nearest spelling (`rapidfuzz`), and says so. `GET /api/jobs` returns it as `corrected_query`
+- Job descriptions: remove scripts and other unsafe HTML with `nh3` before serving them, since they come from other sites and the page renders them as is. Pasted-in fonts and styles go too
+- CI: run the search tests on Postgres, which production uses, as well as SQLite
 - Phones: fit the home page to the screen. The Committee menu was as wide as its longest name and made the page 754px wide on a 390px screen. Filters are now two columns, and the header links to job alerts, which phones had no link to
 - Job alerts: link to `/subscribe` from search results, empty searches and job pages, with the current search filled in. Alerts can now have keywords (the API already accepted `q`), which the preferences page shows and keeps
 - Closed jobs: say the position is closed, drop "Apply directly", and list up to four similar open jobs from the new `GET /api/jobs/{slug}/similar`

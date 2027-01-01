@@ -27,6 +27,8 @@ export interface JobDetail extends JobListItem {
 }
 
 export interface JobSearchResponse {
+  /** Set when the search matched nothing and these are the results for this spelling instead. */
+  corrected_query?: string | null;
   items: JobListItem[];
   total: number;
   page: number;

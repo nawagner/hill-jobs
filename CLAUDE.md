@@ -66,6 +66,7 @@ For JavaScript-rendered career sites (e.g., CSOD/csodfed.com), use the `agent-br
 Public:
 - `GET /api/jobs?q=&role_kind=&organization=&member=&party=&state=&committee=&status=&posted_since_days=&page=`
   - `organization` is a top-level organization ("U.S. Senate", "Library of Congress"; see `TOP_ORGANIZATIONS` in `apps/api/app/data/organizations.py`). Members and committees have their own filters; `committee` matches the committee's own staff and its members' offices
+  - Keyword search is in `apps/api/app/search/keywords.py`. If `q` matches nothing but looks misspelled, the results are for `corrected_query` instead
 - `GET /api/jobs/{slug}`
 - `GET /api/jobs/{slug}/similar` — up to 4 similar open jobs, shown on a closed job's page
 - `GET /api/organizations` — top-level organizations with open jobs
@@ -118,4 +119,4 @@ Update `CHANGELOG.md` at the repo root when making major changes (new adapters, 
 cd apps/api && uv run pytest tests/ -v
 ```
 
-`tests/ingest/test_live_scrape.py` hits the real job sites and takes 5 to 10 minutes, mostly the Senate's rate-limit pauses. If Playwright's own Chromium isn't installed, set `CSOD_CHROMIUM_PATH` to another Chromium for the CSOD scraper (Claude Code's cloud containers are detected automatically). The HVAPS tests need `GMAIL_APP_PASSWORD` and are skipped without it, except in GitHub Actions, where they fail.
+`tests/search` runs on SQLite, and on Postgres too if `TEST_POSTGRES_URL` points at an empty scratch database (its tables are created and dropped). In GitHub Actions a missing URL fails them. `tests/ingest/test_live_scrape.py` hits the real job sites and takes 5 to 10 minutes, mostly the Senate's rate-limit pauses. If Playwright's own Chromium isn't installed, set `CSOD_CHROMIUM_PATH` to another Chromium for the CSOD scraper (Claude Code's cloud containers are detected automatically). The HVAPS tests need `GMAIL_APP_PASSWORD` and are skipped without it, except in GitHub Actions, where they fail.
