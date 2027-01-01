@@ -122,7 +122,7 @@ def test_correct_spelling_fixes_typos(session):
         "schumer",  # a member with no jobs, not a typo of "schuler"
         "iowa",  # a state with no jobs
         "gina",  # the first letter of "dina" isn't a typo
-        "forein mendoza",  # one fixable word, one unknown name
+        "forein nonesuch",  # one fixable word, one unknown name
         "curator",  # only in a closed job
         "with",  # Postgres drops it from searches
         "!!!",

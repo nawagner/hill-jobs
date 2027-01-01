@@ -109,6 +109,16 @@ curl -X POST "https://beneficial-beauty-production.up.railway.app/api/internal/i
 
 To post a job that no source carries (e.g. one an office announced only in a press release), add an entry to `MANUAL_JOBS`; it goes live at the next daily ingest after the merge deploys. Remove the entry, or set `closing_at`, to close it. An HVAPS or Domewatch copy of the same office and title is skipped as a duplicate while the manual entry is open.
 
+## Member Data
+
+`apps/api/app/data/member_data.py` holds the members of Congress that the Member, Party, State and Committee filters match employers against. It is generated from unitedstates/congress-legislators. Rerun the generator when members or committee assignments change:
+
+```bash
+cd apps/api && uv run --with pyyaml python scripts/generate_member_data.py
+```
+
+Since January 1, 2027 it also holds the members-elect of the 120th Congress, because congress-legislators didn't list them yet, and still holds the members they replace. Once congress-legislators lists the new Congress, a rerun drops those who left. New committee assignments come later in January or February, so rerun it again then.
+
 ## Changelog
 
 Update `CHANGELOG.md` at the repo root when making major changes (new adapters, new features, breaking changes, significant bug fixes). Keep entries concise.

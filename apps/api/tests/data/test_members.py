@@ -41,6 +41,14 @@ from app.data.members import employer_party, find_member
         ("U.S. Senator Andy Kim", "Senator Andy Kim"),
         ("Rep Jim Clyburn", "Rep. James E. Clyburn"),
         ("Senator Reverend Raphael Warnock", "Senator Raphael G. Warnock"),
+        # Members-elect, as the sources title them
+        ("Senator-elect James Talarico", "Senator James Talarico"),
+        ("Rep.-elect Eric Jones", "Rep. Eric Jones"),
+        ("Rep-Elect Rebecca Bennett", "Rep. Rebecca A. Bennett"),
+        ("Representative-elect Sam Forstag", "Rep. Sam Forstag"),
+        ("Member-elect Rebecca Cooke (WI-03)", "Rep. Rebecca J. Cooke"),
+        ("Congressman-elect Dr. Raymond E. Smith Jr.", "Rep. Raymond E. Smith"),
+        ("Office of Congresswoman-Elect Pia Dandiya", "Rep. Pia P. Dandiya"),
     ],
 )
 def test_find_member_variants(source_organization, expected):
@@ -54,6 +62,9 @@ def test_find_member_variants(source_organization, expected):
     [
         "Rep. Andy Kim",  # Andy Kim is a senator; Young Kim is the House Kim
         "Rep. Nonexistent Person",
+        "Congresswoman-elect Nonexistent Person",
+        "Massachusetts Democratic Congressman-elect",
+        "Senator-elect Eric Jones",  # elected to the House
         "Rep. Susan M. Collins",  # "M." is not Mike Collins' first name
         "Library of Congress",
         "House Democrats",
@@ -99,6 +110,12 @@ def test_every_member_resolves_to_itself():
         member = find_member(prefix + m["official_full"])
         assert member is not None and member.id == m["id"], m["official_full"]
         assert find_member(member.name).id == m["id"]
+
+
+def test_members_are_listed_once():
+    assert len({m["id"] for m in MEMBERS}) == len(MEMBERS)
+    offices = [(m["chamber"], m["state"], m["official_full"]) for m in MEMBERS]
+    assert len(set(offices)) == len(offices)
 
 
 def test_member_committees_exist():

@@ -42,10 +42,16 @@ def test_member_is_resolved_to_the_canonical_name():
 def test_member_elect_must_be_named_in_the_listing():
     listing = "MEM-1\nIncoming Congressman Adrian Boafo's office seeks a Digital Director."
     named = _ask(listing, {"title": None, "office_kind": "member_elect", "office_name": "Adrian Boafo"})
-    assert named == HvapsLlmResult(title=None, organization="Rep.-elect Adrian Boafo")
+    assert named == HvapsLlmResult(title=None, organization="Rep. Adrian Boafo")
 
     invented = _ask(listing, {"title": None, "office_kind": "member_elect", "office_name": "Jordan Smith"})
     assert invented is None
+
+
+def test_member_elect_not_on_the_member_list_keeps_the_listings_name():
+    listing = "MEM-1\nIncoming Congresswoman Jane Roeville seeks a Scheduler."
+    result = _ask(listing, {"title": None, "office_kind": "member_elect", "office_name": "Jane Roeville"})
+    assert result == HvapsLlmResult(title=None, organization="Rep.-elect Jane Roeville")
 
 
 def test_committee_must_be_a_known_committee():
@@ -111,7 +117,7 @@ def test_honorifics_are_stripped_from_names():
 
     elect = "MEM-1\nIncoming Congressman Adrian Boafo seeks a Scheduler."
     result = _ask(elect, {"title": None, "office_kind": "member_elect", "office_name": "Rep.-elect Adrian Boafo"})
-    assert result == HvapsLlmResult(title=None, organization="Rep.-elect Adrian Boafo")
+    assert result == HvapsLlmResult(title=None, organization="Rep. Adrian Boafo")
 
 
 def test_committee_and_party_must_be_in_the_listing():

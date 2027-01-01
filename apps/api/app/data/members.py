@@ -73,11 +73,24 @@ def _tokens(text: str) -> list[str]:
     return [t for t in _fold(text).split() if t not in _SUFFIXES]
 
 
+# "Senator-elect", "Rep-Elect", "Congresswoman-elect", "Member-elect"
+_ELECT_TITLE = re.compile(
+    r"(?:u\.?s\.?\s+)?"
+    r"(senator|sen\.?|representative|rep\.?|congress(?:wo)?man|congressmember|member|delegate)"
+    r"[-\u2010-\u2013 ]elect\s+",
+    re.IGNORECASE,
+)
+
+
 def _strip_chamber(name: str) -> tuple[str | None, str]:
     lowered = name.strip().lower()
     if lowered.startswith("office of "):
         name = name.strip()[len("office of "):]
         lowered = name.lower()
+    elect = _ELECT_TITLE.match(name.strip())
+    if elect:
+        chamber = "senate" if elect[1].lower().startswith("sen") else "house"
+        return chamber, name.strip()[elect.end():]
     for prefix, chamber in _CHAMBER_PREFIXES:
         if lowered.startswith(prefix):
             return chamber, name.strip()[len(prefix):]
