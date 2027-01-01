@@ -1,11 +1,13 @@
 import { useEffect, useState, useCallback } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import type { JobSearchResponse, MemberItem, OrganizationItem, StateItem, CommitteeItem } from "../lib/api";
 import { searchJobs, getOrganizations, getMembers, getRoleKinds, getStates, getCommittees } from "../lib/api";
 import { SearchForm } from "../components/search-form";
 import { Filters } from "../components/filters";
 import { JobCard } from "../components/job-card";
 import { Pagination } from "../components/pagination";
+import { AlertPrompt } from "../components/alert-prompt";
+import { alertLink } from "../lib/alert-link";
 import { CapitolHeroArt, CapitolLoader } from "../components/capitol-art";
 
 export function Home() {
@@ -65,6 +67,20 @@ export function Home() {
   );
 
   const effectiveCommittee = subcommittee || committee;
+
+  const alertTo = alertLink({
+    q,
+    role_kind: roleKind,
+    organization,
+    member,
+    party,
+    state,
+    committee,
+    subcommittee,
+    freshness,
+    salary,
+  });
+  const hasSearch = alertTo !== alertLink();
 
   useEffect(() => {
     Promise.all([getOrganizations(), getMembers(), getRoleKinds(), getStates(), getCommittees()])
@@ -153,9 +169,16 @@ export function Home() {
             onSalaryChange={(v) => updateParam("salary", v)}
           />
           {results && !loading && (
-            <p className="text-sm text-slate-500 font-body whitespace-nowrap">
-              {results.total} {results.total === 1 ? "position" : "positions"} found
-            </p>
+            <div className="flex items-center justify-between gap-4 whitespace-nowrap text-sm font-body sm:flex-col sm:items-end sm:gap-1">
+              <p className="text-slate-500">
+                {results.total} {results.total === 1 ? "position" : "positions"} found
+              </p>
+              {results.total > 0 && (
+                <Link to={alertTo} className="font-medium text-navy-700 underline hover:text-navy-500">
+                  Get these by email
+                </Link>
+              )}
+            </div>
           )}
         </div>
 
@@ -173,6 +196,14 @@ export function Home() {
             <p className="mt-1 text-sm text-slate-400 font-body">
               Try broadening your search or adjusting filters.
             </p>
+            {hasSearch && (
+              <AlertPrompt
+                heading="Get an email when one is posted"
+                text="New jobs that match this search are emailed every Monday."
+                to={alertTo}
+                className="mx-auto mt-8 max-w-2xl"
+              />
+            )}
           </div>
         )}
 
@@ -188,6 +219,16 @@ export function Home() {
               pageSize={results.page_size}
               total={results.total}
               onPageChange={(p) => updateParam("page", String(p))}
+            />
+            <AlertPrompt
+              heading={hasSearch ? "Get these jobs by email" : "Get new jobs by email"}
+              text={
+                hasSearch
+                  ? "New jobs that match this search are emailed every Monday."
+                  : "New jobs are emailed every Monday. Filters are optional."
+              }
+              to={alertTo}
+              className="mt-8"
             />
           </>
         )}

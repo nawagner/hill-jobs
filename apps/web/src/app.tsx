@@ -1,4 +1,12 @@
-import { createBrowserRouter, RouterProvider, Outlet, Link } from "react-router";
+import { useEffect } from "react";
+import {
+  createBrowserRouter,
+  RouterProvider,
+  Outlet,
+  Link,
+  useLocation,
+  useNavigationType,
+} from "react-router";
 import { Home } from "./routes/home";
 import { JobDetail } from "./routes/job-detail";
 import { Subscribe } from "./routes/subscribe";
@@ -7,6 +15,15 @@ import { Preferences } from "./routes/preferences";
 import { CapitolLogo } from "./components/capitol-art";
 
 function Layout() {
+  const { pathname } = useLocation();
+  const navigationType = useNavigationType();
+
+  // A link near the bottom of one page should open the next one at its top.
+  // Back and forward keep the browser's own position.
+  useEffect(() => {
+    if (navigationType !== "POP") window.scrollTo(0, 0);
+  }, [pathname, navigationType]);
+
   return (
     <div className="min-h-screen bg-slate-50 font-body text-slate-900">
       <header className="border-b border-navy-800 bg-navy-950">
@@ -15,12 +32,12 @@ function Layout() {
             <CapitolLogo className="h-7 w-7 text-gold-400" />
             <span className="font-display text-xl font-bold tracking-tight">Hill Jobs</span>
           </Link>
-          <nav className="hidden items-center gap-6 text-sm font-body text-navy-200 sm:flex">
-            <Link to="/" className="transition-colors hover:text-white">
+          <nav className="flex items-center gap-6 text-sm font-body text-navy-200">
+            <Link to="/" className="hidden transition-colors hover:text-white sm:inline">
               Find Jobs
             </Link>
             <Link to="/subscribe" className="transition-colors hover:text-white">
-              Subscribe to Job Alerts
+              <span className="hidden sm:inline">Subscribe to </span>Job Alerts
             </Link>
           </nav>
         </div>

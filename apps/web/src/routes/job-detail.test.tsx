@@ -108,4 +108,67 @@ describe("JobDetail", () => {
       expect(screen.getByText("Closed")).toBeInTheDocument();
     });
   });
+
+  const similarJob = {
+    ...mockJob,
+    slug: "policy-analyst-senate",
+    title: "Policy Analyst",
+    posted_at: null,
+    first_seen_at: "2026-03-05T12:00:00Z",
+    member_committees: null,
+  };
+
+  function renderClosed(similar: () => Response) {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) =>
+      Promise.resolve(
+        String(input).endsWith("/similar")
+          ? similar()
+          : new Response(JSON.stringify({ ...mockJob, status: "closed" })),
+      ),
+    );
+    return render(
+      <MemoryRouter initialEntries={[`/jobs/${mockJob.slug}`]}>
+        <Routes>
+          <Route path="/jobs/:slug" element={<JobDetail />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  it("offers similar open jobs, not an application, on a closed job", async () => {
+    renderClosed(() => new Response(JSON.stringify([similarJob])));
+    const link = await screen.findByRole("link", { name: "Policy Analyst" });
+    expect(link).toHaveAttribute("href", "/jobs/policy-analyst-senate");
+    expect(screen.getByText("This position is closed.")).toBeInTheDocument();
+    expect(screen.queryByText(/Apply directly/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /View Original Posting/i })).toBeInTheDocument();
+  });
+
+  it("still shows a closed job when similar jobs can't be loaded", async () => {
+    renderClosed(() => new Response("not found", { status: 404 }));
+    await screen.findByText("This position is closed.");
+    expect(screen.getByText(/seeking a qualified legislative analyst/)).toBeInTheDocument();
+    expect(screen.queryByText("Similar Open Positions")).not.toBeInTheDocument();
+  });
+
+  it("links to an alert for the job's category, without asking for similar jobs", async () => {
+    renderWithRoute(mockJob);
+    const link = await screen.findByRole("link", { name: "Subscribe to Job Alerts" });
+    expect(link).toHaveAttribute("href", "/subscribe?role_kind=policy");
+    expect(screen.queryByText("This position is closed.")).not.toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("links to an internship alert from an internship", async () => {
+    renderWithRoute({ ...mockJob, title: "Spring 2027 Internship" });
+    const link = await screen.findByRole("link", { name: "Subscribe to Job Alerts" });
+    expect(link).toHaveAttribute("href", "/subscribe?q=intern");
+  });
+
+  it("shows when an undated job was added", async () => {
+    renderWithRoute({ ...mockJob, posted_at: null as unknown as string, first_seen_at: "2026-03-05T12:00:00Z" } as typeof mockJob);
+    expect(await screen.findByText("Added")).toBeInTheDocument();
+    expect(screen.getByText("Mar 5, 2026")).toBeInTheDocument();
+    expect(screen.queryByText("Posted")).not.toBeInTheDocument();
+  });
 });

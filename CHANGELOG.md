@@ -1,5 +1,13 @@
 # Changelog
 
+## 2027-01-01
+
+- Phones: fit the home page to the screen. The Committee menu was as wide as its longest name and made the page 754px wide on a 390px screen. Filters are now two columns, and the header links to job alerts, which phones had no link to
+- Job alerts: link to `/subscribe` from search results, empty searches and job pages, with the current search filled in. Alerts can now have keywords (the API already accepted `q`), which the preferences page shows and keeps
+- Closed jobs: say the position is closed, drop "Apply directly", and list up to four similar open jobs from the new `GET /api/jobs/{slug}/similar`
+- Search results: sort jobs with no posting date (HVAPS, CSOD) by when they were first seen instead of last, and show that date as "Added". 139 open jobs started on page 19
+- Following a link now opens the next page at its top
+
 ## 2026-12-26
 
 - `ingest-cron`: a source whose site is down (5xx, 429, timeout or dropped connection) after every retry no longer fails the run if it synced in the last 60 hours; it's logged as a warning and picked up by the next daily run. A third daily miss in a row, or any other error, still exits non-zero. On 2026-12-26 loc.gov answered 503, 520 and 525 for the whole 45-minute retry window and was still failing 20 minutes later, so the run was marked crashed although the other 13 sources had synced

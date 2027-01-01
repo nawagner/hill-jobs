@@ -103,4 +103,24 @@ describe("Preferences", () => {
     )!;
     expect(JSON.parse(String(init?.body)).filters).toEqual({ party: "D", freshness: "7" });
   });
+
+  it("keeps saved keywords when other filters change", async () => {
+    mockPreferencesFetch({ q: "intern", party: "D" });
+
+    render(
+      <MemoryRouter initialEntries={["/preferences/token-123"]}>
+        <Routes>
+          <Route path="/preferences/:token" element={<Preferences />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByLabelText("Keywords")).toHaveValue("intern");
+    fireEvent.change(screen.getByLabelText("Party"), { target: { value: "R" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Preferences" }));
+    await screen.findByText("Preferences updated.");
+
+    const [, init] = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "PUT")!;
+    expect(JSON.parse(String(init?.body)).filters).toEqual({ q: "intern", party: "R" });
+  });
 });

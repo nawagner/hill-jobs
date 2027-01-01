@@ -72,6 +72,16 @@ export async function getJob(slug: string): Promise<JobDetail> {
   return res.json();
 }
 
+/** Open jobs like this one; an empty list if they can't be loaded, so the page still works. */
+export async function getSimilarJobs(slug: string): Promise<JobListItem[]> {
+  try {
+    const res = await fetch(`/api/jobs/${encodeURIComponent(slug)}/similar`);
+    return res.ok ? await res.json() : [];
+  } catch {
+    return [];
+  }
+}
+
 /** A top-level organization, e.g. "U.S. Senate" or "Library of Congress". */
 export interface OrganizationItem {
   name: string;
@@ -136,6 +146,15 @@ export function formatDate(iso: string | null): string {
   if (!iso) return "";
   const d = new Date(iso);
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+/** When a job went up: its posting date, or when Hill Jobs first saw it if the source gives none. */
+export function getListedDate(
+  job: Pick<JobListItem, "posted_at" | "first_seen_at">,
+): { label: "Posted" | "Added"; date: string } | null {
+  if (job.posted_at) return { label: "Posted", date: formatDate(job.posted_at) };
+  if (job.first_seen_at) return { label: "Added", date: formatDate(job.first_seen_at) };
+  return null;
 }
 
 export function formatRoleKind(kind: string): string {

@@ -110,11 +110,13 @@ export function Filters({
     return committees.find((c) => c.id === selectedCommittee) ?? null;
   }, [committees, selectedCommittee]);
 
+  // Two columns on phones. Without a width limit, the Committee menu is as wide
+  // as its longest name and stretches the whole page past the screen.
   const selectClasses =
-    "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-body text-slate-700 focus:border-gold-400 focus:outline-none focus:ring-2 focus:ring-gold-400/30";
+    "w-full min-w-0 sm:w-auto sm:max-w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-body text-slate-700 focus:border-gold-400 focus:outline-none focus:ring-2 focus:ring-gold-400/30";
 
   return (
-    <div className="flex flex-wrap gap-3" role="group" aria-label="Filters">
+    <div className="grid min-w-0 grid-cols-2 gap-3 sm:flex sm:flex-wrap" role="group" aria-label="Filters">
       <select
         aria-label="Role category"
         value={selectedRoleKind}
