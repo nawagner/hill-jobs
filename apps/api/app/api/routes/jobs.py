@@ -20,6 +20,7 @@ from app.schemas.jobs import (
     StateItem,
 )
 from app.data.states import STATE_NAMES
+from app.search.keywords import correct_spelling
 from app.search.query_jobs import query_jobs
 from app.search.similar_jobs import similar_jobs
 
@@ -73,24 +74,30 @@ def list_jobs(
     page: int = 1,
     db: Session = Depends(get_db),
 ):
-    items, total = query_jobs(
-        db,
-        q=q,
-        role_kind=role_kind,
-        organization=organization,
-        member=member,
-        status=status,
-        posted_since_days=posted_since_days,
-        posted_before_days=posted_before_days,
-        salary_min=salary_min,
-        party=party,
-        state=state,
-        committee=committee,
-        page=page,
-    )
+    filters = {
+        "role_kind": role_kind,
+        "organization": organization,
+        "member": member,
+        "status": status,
+        "posted_since_days": posted_since_days,
+        "posted_before_days": posted_before_days,
+        "salary_min": salary_min,
+        "party": party,
+        "state": state,
+        "committee": committee,
+        "page": page,
+    }
+    items, total = query_jobs(db, q=q, **filters)
+    corrected_query = None
+    if q and not total:
+        corrected = correct_spelling(db, q)
+        if corrected:
+            items, total = query_jobs(db, q=corrected, **filters)
+            corrected_query = corrected if total else None
     return JobSearchResponse(
         items=[_list_item(j) for j in items],
         total=total,
+        corrected_query=corrected_query,
         page=page,
     )
 

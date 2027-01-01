@@ -8,6 +8,7 @@ from app.data.member_committees import COMMITTEES
 from app.data.members import employer_party, find_member
 from app.data.organizations import TOP_ORGANIZATIONS, employer_organization, staff_committee
 from app.models.jobs import Job
+from app.search.keywords import keyword_match, keyword_rank
 
 
 def _employer_condition(session: Session, keep: Callable[[str, str], bool]):
@@ -145,24 +146,9 @@ def query_jobs(
             )
         )
 
+    q = (q or "").strip()
     if q:
-        dialect = session.bind.dialect.name if session.bind else "sqlite"
-        if dialect == "postgresql":
-            stmt = stmt.where(
-                func.to_tsvector("english", func.coalesce(Job.search_document, "")).op(
-                    "@@"
-                )(func.plainto_tsquery("english", q))
-            )
-        else:
-            pattern = f"%{q}%"
-            stmt = stmt.where(
-                or_(
-                    Job.title.ilike(pattern),
-                    Job.source_organization.ilike(pattern),
-                    Job.location_text.ilike(pattern),
-                    Job.description_text.ilike(pattern),
-                )
-            )
+        stmt = stmt.where(keyword_match(session, q))
 
     # Count total before pagination
     count_stmt = select(func.count()).select_from(stmt.subquery())
@@ -170,7 +156,12 @@ def query_jobs(
 
     # Newest first. Undated jobs go by when we first saw them; sorting them last
     # put every HVAPS listing behind some 19 pages of dated ones.
-    stmt = stmt.order_by(posted_on.desc().nullslast(), Job.id.desc())
+    newest_first = (posted_on.desc().nullslast(), Job.id.desc())
+    if q:
+        # By date alone, a job that mentions interns in passing beat an internship.
+        stmt = stmt.order_by(keyword_rank(session, q), *newest_first)
+    else:
+        stmt = stmt.order_by(*newest_first)
     stmt = stmt.offset((page - 1) * page_size).limit(page_size)
 
     items = list(session.execute(stmt).scalars().all())

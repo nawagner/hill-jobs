@@ -1,6 +1,7 @@
 from datetime import datetime
 
-from pydantic import BaseModel
+import nh3
+from pydantic import BaseModel, field_validator
 
 
 class JobListItem(BaseModel):
@@ -30,6 +31,17 @@ class JobDetail(JobListItem):
     description_html: str
     description_text: str
 
+    @field_validator("description_html")
+    @classmethod
+    def clean_description_html(cls, v: str) -> str:
+        """Keep only safe HTML: it comes from other sites and the page renders it as is.
+
+        Cleaned here rather than at ingest so that closed jobs, which are never
+        ingested again, are covered too. Scripts go, and so do pasted-in fonts
+        and styles.
+        """
+        return nh3.clean(v)
+
 
 class OrganizationItem(BaseModel):
     name: str
@@ -57,6 +69,8 @@ class CommitteeItem(BaseModel):
 class JobSearchResponse(BaseModel):
     items: list[JobListItem]
     total: int
+    # Set when q matched nothing and these are the results for this spelling instead
+    corrected_query: str | None = None
     page: int = 1
     page_size: int = 20
 

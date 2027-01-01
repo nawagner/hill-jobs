@@ -22,6 +22,18 @@ jobs:
     # GitHub's runners holds the job for GitHub's 6-hour maximum.
     timeout-minutes: 25
 
+    # For tests/search: production search uses Postgres's text search.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+
     steps:
       - uses: actions/checkout@v4
 
@@ -43,6 +55,8 @@ jobs:
 
       - name: Run unit tests
         working-directory: apps/api
+        env:
+          TEST_POSTGRES_URL: postgresql+psycopg://postgres@localhost:5432/test
         run: uv run pytest tests/ -v --ignore=tests/ingest/test_live_scrape.py
 
       - name: Run live scrape tests
