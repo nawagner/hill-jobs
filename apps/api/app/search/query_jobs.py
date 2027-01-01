@@ -44,7 +44,6 @@ def query_jobs(
     posted_since_days: int | None = None,
     posted_before_days: int | None = None,
     new_since: datetime | None = None,
-    order_undated_by_first_seen: bool = False,
     salary_min: int | None = None,
     party: str | None = None,
     state: str | None = None,
@@ -169,10 +168,9 @@ def query_jobs(
     count_stmt = select(func.count()).select_from(stmt.subquery())
     total = session.execute(count_stmt).scalar() or 0
 
-    # Apply pagination and ordering. The site lists undated jobs last; the
-    # newsletter dates them by first_seen_at so its 100-job cap doesn't drop them first.
-    newest = posted_on if order_undated_by_first_seen else Job.posted_at
-    stmt = stmt.order_by(newest.desc().nullslast(), Job.id.desc())
+    # Newest first. Undated jobs go by when we first saw them; sorting them last
+    # put every HVAPS listing behind some 19 pages of dated ones.
+    stmt = stmt.order_by(posted_on.desc().nullslast(), Job.id.desc())
     stmt = stmt.offset((page - 1) * page_size).limit(page_size)
 
     items = list(session.execute(stmt).scalars().all())

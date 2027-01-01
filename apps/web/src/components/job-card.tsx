@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import type { JobListItem } from "../lib/api";
-import { formatDate, formatRoleKind, formatSalary, getEmployerDisplay } from "../lib/api";
+import { formatRoleKind, formatSalary, getEmployerDisplay, getListedDate } from "../lib/api";
 import { StatusBadge } from "./status-badge";
 
 const roleColors: Record<string, string> = {
@@ -14,6 +14,7 @@ const roleColors: Record<string, string> = {
 
 export function JobCard({ job }: { job: JobListItem }) {
   const { employer, office } = getEmployerDisplay(job);
+  const listed = getListedDate(job);
 
   return (
     <article className="group relative bg-white rounded-lg border border-slate-200 p-5 transition-all duration-200 hover:border-navy-300 hover:shadow-md hover:shadow-navy-900/5 before:pointer-events-none before:absolute before:inset-x-4 before:-top-px before:h-0.5 before:origin-center before:scale-x-0 before:rounded-full before:bg-gold-400 before:transition-transform before:duration-300 before:content-[''] hover:before:scale-x-100 focus-within:before:scale-x-100 motion-reduce:before:transition-none">
@@ -62,9 +63,9 @@ export function JobCard({ job }: { job: JobListItem }) {
           <span className="sr-only">Salary: </span>{formatSalary(job)}
         </span>
 
-        {job.posted_at && (
+        {listed && (
           <span className="text-slate-400 ml-auto">
-            <span className="sr-only">Posted: </span>{formatDate(job.posted_at)}
+            <span className="sr-only">{listed.label}: </span>{listed.date}
           </span>
         )}
       </div>

@@ -21,6 +21,7 @@ from app.schemas.jobs import (
 )
 from app.data.states import STATE_NAMES
 from app.search.query_jobs import query_jobs
+from app.search.similar_jobs import similar_jobs
 
 
 router = APIRouter(prefix="/api")
@@ -47,6 +48,13 @@ def _get_member_committee_names(org_name: str) -> list[str] | None:
             seen.add(name)
             names.append(name)
     return sorted(names) if names else None
+
+
+def _list_item(job: Job) -> JobListItem:
+    item = JobListItem.model_validate(job, from_attributes=True)
+    item.organization = employer_organization(job.source_system, job.source_organization)
+    item.member_committees = _get_member_committee_names(job.source_organization)
+    return item
 
 
 @router.get("/jobs", response_model=JobSearchResponse)
@@ -80,14 +88,8 @@ def list_jobs(
         committee=committee,
         page=page,
     )
-    job_items = []
-    for j in items:
-        item = JobListItem.model_validate(j, from_attributes=True)
-        item.organization = employer_organization(j.source_system, j.source_organization)
-        item.member_committees = _get_member_committee_names(j.source_organization)
-        job_items.append(item)
     return JobSearchResponse(
-        items=job_items,
+        items=[_list_item(j) for j in items],
         total=total,
         page=page,
     )
@@ -120,6 +122,15 @@ def get_job(slug: str, db: Session = Depends(get_db)):
     detail.organization = employer_organization(job.source_system, job.source_organization)
     detail.member_committees = _get_member_committee_names(job.source_organization)
     return detail
+
+
+@router.get("/jobs/{slug}/similar", response_model=list[JobListItem])
+def list_similar_jobs(slug: str, db: Session = Depends(get_db)) -> list[JobListItem]:
+    """Up to 4 open jobs like this one, for the page of a job that has closed."""
+    job = db.execute(select(Job).where(Job.slug == slug)).scalar_one_or_none()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return [_list_item(j) for j in similar_jobs(db, job)]
 
 
 def _open_employers(db: Session) -> list[tuple[str, str]]:

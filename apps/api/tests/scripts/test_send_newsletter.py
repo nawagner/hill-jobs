@@ -302,3 +302,20 @@ def test_test_digest_goes_only_to_the_test_address(db_session):
     assert "/jobs/new-comms" in email["html"] and "/jobs/new-tech" in email["html"]
     assert "See all 3 open jobs" in email["html"]
     assert db_session.query(Subscriber).one().last_sent_at is None
+
+
+def test_keyword_alerts_get_only_jobs_that_match(db_session):
+    db_session.add_all([
+        _job("intern", "communications", 2),
+        _job("counsel", "communications", 2),
+        _subscriber("intern@example.com", {"q": "intern"}),
+    ])
+    db_session.commit()
+    outbox = _Outbox()
+
+    _run(db_session, outbox)
+
+    [email] = outbox.sent
+    assert "/jobs/intern" in email["html"]
+    assert "/jobs/counsel" not in email["html"]
+    assert 'href="https://hill-jobs.org/?q=intern"' in email["html"]

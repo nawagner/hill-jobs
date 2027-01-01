@@ -12,6 +12,7 @@ import {
   unsubscribe,
 } from "../lib/api";
 import { Filters } from "../components/filters";
+import { KeywordsField } from "../components/keywords-field";
 import { CapitolLoader } from "../components/capitol-art";
 
 function resolveCommitteeSelection(
@@ -41,6 +42,7 @@ export function Preferences() {
   const { token } = useParams<{ token: string }>();
 
   const [email, setEmail] = useState("");
+  const [keywords, setKeywords] = useState("");
   const [roleKind, setRoleKind] = useState("");
   const [organization, setOrganization] = useState("");
   const [member, setMember] = useState("");
@@ -79,6 +81,7 @@ export function Preferences() {
           f.committee || "",
           cmts,
         );
+        setKeywords(f.q || "");
         setRoleKind(f.role_kind || "");
         setOrganization(f.organization || "");
         setMember(f.member || "");
@@ -109,6 +112,7 @@ export function Preferences() {
     setMessage(null);
 
     const filters: Record<string, string> = {};
+    if (keywords.trim()) filters.q = keywords.trim();
     if (roleKind) filters.role_kind = roleKind;
     if (organization) filters.organization = organization;
     if (member) filters.member = member;
@@ -170,6 +174,8 @@ export function Preferences() {
       </div>
 
       <div className="space-y-6">
+        <KeywordsField value={keywords} onChange={setKeywords} />
+
         <div>
           <p className="block text-sm font-body font-medium text-slate-700 mb-2">
             Filter preferences

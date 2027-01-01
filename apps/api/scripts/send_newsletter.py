@@ -96,7 +96,6 @@ def send_digests(
             jobs, total = query_jobs(
                 session,
                 **search,
-                order_undated_by_first_seen=True,
                 page=1,
                 page_size=DIGEST_PAGE_SIZE,
             )
@@ -106,7 +105,6 @@ def send_digests(
                 session,
                 **search,
                 new_since=now - timedelta(days=NEW_JOB_WINDOW_DAYS),
-                order_undated_by_first_seen=True,
                 page=1,
                 page_size=DIGEST_PAGE_SIZE,
             )
@@ -174,7 +172,6 @@ def send_test_digest(
     jobs, total = query_jobs(
         session,
         new_since=now - timedelta(days=NEW_JOB_WINDOW_DAYS),
-        order_undated_by_first_seen=True,
         page=1,
         page_size=DIGEST_PAGE_SIZE,
     )

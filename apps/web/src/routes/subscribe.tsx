@@ -1,19 +1,26 @@
 import { useEffect, useState, useCallback } from "react";
+import { useSearchParams } from "react-router";
 import type { MemberItem, OrganizationItem, StateItem, CommitteeItem } from "../lib/api";
 import { getOrganizations, getMembers, getRoleKinds, getStates, getCommittees, subscribe } from "../lib/api";
 import { Filters } from "../components/filters";
+import { KeywordsField } from "../components/keywords-field";
 
 export function Subscribe() {
+  // Links from a search or a job page carry their filters (see alertLink).
+  const [searchParams] = useSearchParams();
+  const initial = (key: string) => searchParams.get(key) || "";
+
   const [email, setEmail] = useState("");
-  const [roleKind, setRoleKind] = useState("");
-  const [organization, setOrganization] = useState("");
-  const [member, setMember] = useState("");
-  const [party, setParty] = useState("");
-  const [state, setState] = useState("");
-  const [committee, setCommittee] = useState("");
-  const [subcommittee, setSubcommittee] = useState("");
-  const [freshness, setFreshness] = useState("");
-  const [salary, setSalary] = useState("");
+  const [keywords, setKeywords] = useState(initial("q"));
+  const [roleKind, setRoleKind] = useState(initial("role_kind"));
+  const [organization, setOrganization] = useState(initial("organization"));
+  const [member, setMember] = useState(initial("member"));
+  const [party, setParty] = useState(initial("party"));
+  const [state, setState] = useState(initial("state"));
+  const [committee, setCommittee] = useState(initial("committee"));
+  const [subcommittee, setSubcommittee] = useState(initial("subcommittee"));
+  const [freshness, setFreshness] = useState(initial("freshness"));
+  const [salary, setSalary] = useState(initial("salary"));
 
   const [organizations, setOrganizations] = useState<OrganizationItem[]>([]);
   const [members, setMembers] = useState<MemberItem[]>([]);
@@ -49,6 +56,7 @@ export function Subscribe() {
     setError(null);
 
     const filters: Record<string, string> = {};
+    if (keywords.trim()) filters.q = keywords.trim();
     if (roleKind) filters.role_kind = roleKind;
     if (organization) filters.organization = organization;
     if (member) filters.member = member;
@@ -121,12 +129,14 @@ export function Subscribe() {
           />
         </div>
 
+        <KeywordsField value={keywords} onChange={setKeywords} />
+
         <div>
           <p className="block text-sm font-body font-medium text-slate-700 mb-2">
             Filter preferences
           </p>
           <p className="text-xs font-body text-slate-400 mb-3">
-            Leave filters empty to get every new job. Each email lists the week's new jobs, or every open job from the last 30 days if you pick "Last 30 days".
+            Leave filters empty to get every new job. Each email lists the week's new jobs, or every open job from the last 30 days if you pick "Last 30 days". Each email address has one alert, so subscribing again replaces its filters.
           </p>
           <Filters
             roleKinds={roleKinds}

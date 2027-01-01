@@ -1,9 +1,20 @@
 import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router";
-import type { JobDetail as JobDetailType } from "../lib/api";
-import { getJob, formatDate, formatRoleKind, formatSalary, getEmployerDisplay } from "../lib/api";
+import type { JobDetail as JobDetailType, JobListItem } from "../lib/api";
+import {
+  getJob,
+  getSimilarJobs,
+  formatDate,
+  formatRoleKind,
+  formatSalary,
+  getEmployerDisplay,
+  getListedDate,
+} from "../lib/api";
+import { AlertPrompt } from "../components/alert-prompt";
+import { JobCard } from "../components/job-card";
 import { StatusBadge } from "../components/status-badge";
 import { CapitolLoader } from "../components/capitol-art";
+import { alertLink } from "../lib/alert-link";
 import { buildJobPosting } from "../lib/job-posting";
 
 export function JobDetail() {
@@ -11,14 +22,27 @@ export function JobDetail() {
   const [job, setJob] = useState<JobDetailType | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [similar, setSimilar] = useState<JobListItem[]>([]);
 
   useEffect(() => {
     if (!slug) return;
+    // Similar jobs link from one job page to another, so drop the last job's
+    // state and ignore its answer if it arrives late.
+    let current = true;
     setLoading(true);
+    setError(null);
+    setSimilar([]);
     getJob(slug)
-      .then(setJob)
-      .catch(() => setError("Unable to load this position."))
-      .finally(() => setLoading(false));
+      .then((loaded) => {
+        if (!current) return;
+        setJob(loaded);
+        if (loaded.status === "closed") {
+          getSimilarJobs(slug).then((jobs) => { if (current) setSimilar(jobs); });
+        }
+      })
+      .catch(() => { if (current) setError("Unable to load this position."); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
   }, [slug]);
 
   useEffect(() => {
@@ -59,6 +83,22 @@ export function JobDetail() {
   }
 
   const { employer, office } = getEmployerDisplay(job);
+  const listed = getListedDate(job);
+  const closed = job.status === "closed";
+  // Internships are filed under many categories, so their alert searches for the word.
+  const internship = /\bintern(s|ships?)?\b/i.test(job.title);
+
+  const alertPrompt = (
+    <AlertPrompt
+      heading="Get jobs like this by email"
+      text={
+        internship
+          ? 'New jobs that match the search "intern" are emailed every Monday.'
+          : `New ${formatRoleKind(job.role_kind)} jobs are emailed every Monday.`
+      }
+      to={alertLink(internship ? { q: "intern" } : { role_kind: job.role_kind })}
+    />
+  );
 
   return (
     <main className="mx-auto max-w-3xl px-6 py-10">
@@ -88,6 +128,25 @@ export function JobDetail() {
         {office && <p className="text-sm text-slate-400 font-body mt-1">{office}</p>}
       </header>
 
+      {closed && (
+        <section className="mb-10 space-y-6">
+          <p className="rounded-lg border border-slate-300 bg-slate-100 p-4 text-sm font-medium text-slate-700 font-body">
+            This position is closed.
+          </p>
+          {similar.length > 0 && (
+            <div>
+              <h2 className="mb-4 font-display text-2xl font-bold text-navy-900">Similar Open Positions</h2>
+              <div className="grid gap-4 sm:grid-cols-2">
+                {similar.map((other) => (
+                  <JobCard key={other.slug} job={other} />
+                ))}
+              </div>
+            </div>
+          )}
+          {alertPrompt}
+        </section>
+      )}
+
       {/* Metadata */}
       <dl className="grid grid-cols-2 gap-x-8 gap-y-4 rounded-lg border border-slate-200 bg-slate-50/50 p-5 mb-8 text-sm font-body sm:grid-cols-4">
         {job.role_kind && (
@@ -108,10 +167,10 @@ export function JobDetail() {
             {formatSalary(job)}
           </dd>
         </div>
-        {job.posted_at && (
+        {listed && (
           <div>
-            <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">Posted</dt>
-            <dd className="mt-1 font-medium text-slate-700">{formatDate(job.posted_at)}</dd>
+            <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">{listed.label}</dt>
+            <dd className="mt-1 font-medium text-slate-700">{listed.date}</dd>
           </div>
         )}
         {job.closing_at && (
@@ -148,9 +207,11 @@ export function JobDetail() {
 
       {/* CTA */}
       <div className="mt-10 flex flex-col items-start gap-4 rounded-lg border border-gold-200 bg-gold-50/50 p-6">
-        <p className="text-sm text-slate-600 font-body">
-          Interested in this position? Apply directly on the original posting.
-        </p>
+        {!closed && (
+          <p className="text-sm text-slate-600 font-body">
+            Interested in this position? Apply directly on the original posting.
+          </p>
+        )}
         <a
           href={job.source_url}
           target="_blank"
@@ -167,6 +228,8 @@ export function JobDetail() {
           </svg>
         </a>
       </div>
+
+      {!closed && <div className="mt-6">{alertPrompt}</div>}
     </main>
   );
 }

@@ -81,4 +81,29 @@ describe("Subscribe", () => {
     )!;
     expect(JSON.parse(String(init?.body)).filters).toEqual({ freshness: "30" });
   });
+
+  it("starts from the search in the link and saves its keywords", async () => {
+    mockSubscribeFetch();
+
+    render(
+      <MemoryRouter initialEntries={["/subscribe?q=intern&party=D&salary=50000"]}>
+        <Subscribe />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByLabelText("Keywords")).toHaveValue("intern");
+    expect(screen.getByLabelText("Party")).toHaveValue("D");
+    fireEvent.change(screen.getByLabelText("Email address"), {
+      target: { value: "reader@example.com" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Subscribe to Weekly Digest" }));
+    await screen.findByText("Subscription filters updated.");
+
+    const [, init] = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST")!;
+    expect(JSON.parse(String(init?.body)).filters).toEqual({
+      q: "intern",
+      party: "D",
+      salary_min: "50000",
+    });
+  });
 });

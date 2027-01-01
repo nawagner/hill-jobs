@@ -151,4 +151,36 @@ describe("Home", () => {
       expect(screen.getByText("Closed")).toBeInTheDocument();
     });
   });
+
+  it("links to an alert with the current search filled in", async () => {
+    mockFetchResponses();
+    render(
+      <MemoryRouter initialEntries={["/?q=intern&party=D&freshness=older_30&page=2"]}>
+        <Home />
+      </MemoryRouter>,
+    );
+    const link = await screen.findByRole("link", { name: "Get these by email" });
+    expect(link).toHaveAttribute("href", "/subscribe?q=intern&party=D");
+    expect(screen.getByText("Get these jobs by email")).toBeInTheDocument();
+  });
+
+  it("offers an alert when a search finds nothing", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation((input) =>
+      Promise.resolve(
+        String(input).includes("/api/jobs")
+          ? new Response(JSON.stringify({ items: [], total: 0, page: 1, page_size: 20 }))
+          : new Response("[]"),
+      ),
+    );
+    render(
+      <MemoryRouter initialEntries={["/?q=mcgovern"]}>
+        <Home />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Get an email when one is posted")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Subscribe to Job Alerts" })).toHaveAttribute(
+      "href",
+      "/subscribe?q=mcgovern",
+    );
+  });
 });

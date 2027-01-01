@@ -507,3 +507,96 @@ def test_job_detail_includes_first_seen_at(test_client, db_session):
     assert data["first_seen_at"].startswith("2026-12-03T10:00:00")
     listed = test_client.get("/api/jobs").json()["items"]
     assert [j["first_seen_at"] for j in listed if j["slug"] == "hvaps-1"][0].startswith("2026-12-03")
+
+
+def test_list_jobs_sorts_undated_jobs_by_when_first_seen(test_client, db_session):
+    # Undated listings (HVAPS, CSOD) used to come after every dated one
+    db_session.add_all([
+        _dated_job("posted-today", 0, 0),
+        _dated_job("posted-last-week", 7, 7),
+        _dated_job("undated-recent", None, 3),
+        _dated_job("undated-old", None, 45),
+    ])
+    db_session.commit()
+
+    items = test_client.get("/api/jobs").json()["items"]
+    assert [j["slug"] for j in items] == [
+        "posted-today", "undated-recent", "posted-last-week", "undated-old",
+    ]
+
+
+def _similar_job(slug: str, title: str, office: str, role_kind: str = "operations", **fields) -> Job:
+    job = _dated_job(slug, 5, 5)
+    job.title = title
+    job.source_organization = office
+    job.role_kind = role_kind
+    for name, value in fields.items():
+        setattr(job, name, value)
+    return job
+
+
+def test_similar_jobs_ranks_title_then_party(test_client, db_session):
+    db_session.add_all([
+        _similar_job("closed", "Staff Assistant", "Senator Andy Kim", status="closed"),
+        _similar_job("same-title-other-party", "Staff Assistant", "Senator Ted Cruz"),
+        _similar_job("same-title-same-party", "Staff Assistant", "Senator Cory A. Booker"),
+        _similar_job("part-of-title", "Press Assistant", "Senator Cory A. Booker", "communications"),
+        _similar_job("only-operations", "Electrician", "Senator Andy Kim"),
+        _similar_job("unrelated", "Counsel", "Senator Andy Kim", role_kind="legal"),
+        _similar_job("also-closed", "Staff Assistant", "Senator Andy Kim", status="closed"),
+        _similar_job(
+            "past-deadline", "Staff Assistant", "Senator Andy Kim",
+            closing_at=datetime.now(timezone.utc) - timedelta(days=2),
+        ),
+    ])
+    db_session.commit()
+
+    response = test_client.get("/api/jobs/closed/similar")
+    assert response.status_code == 200
+    assert [j["slug"] for j in response.json()] == [
+        "same-title-same-party", "same-title-other-party", "part-of-title",
+    ]
+    assert response.json()[0]["organization"] == "U.S. Senate"
+
+
+def test_similar_jobs_keeps_jobs_closing_today(test_client, db_session):
+    midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    db_session.add_all([
+        _similar_job("closed", "Press Internship", "Senator Andy Kim", status="closed"),
+        _similar_job("closes-today", "Press Interns", "Senator Andy Kim", "communications", closing_at=midnight),
+    ])
+    db_session.commit()
+    items = test_client.get("/api/jobs/closed/similar").json()
+    assert [j["slug"] for j in items] == ["closes-today"]
+
+
+def test_similar_jobs_returns_at_most_four(test_client, db_session):
+    db_session.add(_similar_job("closed", "Scheduler", "Senator Andy Kim", status="closed"))
+    db_session.add_all([_similar_job(f"s{i}", f"Scheduler {i}", "Senator Andy Kim") for i in range(6)])
+    db_session.commit()
+    assert len(test_client.get("/api/jobs/closed/similar").json()) == 4
+
+
+def test_similar_jobs_matches_internships_only_with_internships(test_client, db_session):
+    db_session.add_all([
+        _similar_job("closed", "Legislative Internship", "Senator Andy Kim", "policy", status="closed"),
+        _similar_job("aide", "Legislative Aide", "Senator Andy Kim", "policy"),
+        _similar_job("intern", "Spring 2027 Interns", "Senator Cory A. Booker"),
+    ])
+    db_session.commit()
+    items = test_client.get("/api/jobs/closed/similar").json()
+    assert [j["slug"] for j in items] == ["intern"]
+
+
+def test_similar_jobs_lists_a_repeated_posting_once(test_client, db_session):
+    db_session.add_all([
+        _similar_job("closed", "Scheduler", "Senator Andy Kim", status="closed"),
+        _similar_job("first", "Scheduler", "Senator Cory A. Booker"),
+        _similar_job("repeat", "Scheduler", "Senator Cory A. Booker"),
+    ])
+    db_session.commit()
+    assert len(test_client.get("/api/jobs/closed/similar").json()) == 1
+
+
+def test_similar_jobs_unknown_slug_is_404(test_client, db_session):
+    assert test_client.get("/api/jobs/nope/similar").status_code == 404
