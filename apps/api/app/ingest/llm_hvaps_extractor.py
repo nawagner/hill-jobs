@@ -5,8 +5,8 @@ so far. When a new one slips past it, the listing gets "Unknown Position" or the
 generic "U.S. House of Representatives". For a *new* listing in that state, this
 asks the model, then checks its answer before using it:
 
-- a member must be a sitting member (find_member) or, for a member-elect or
-  anyone else, every word of the name must appear in the listing;
+- a member must be on the member list (find_member) or, for a member-elect
+  who isn't yet or anyone else, every word of the name must appear in the listing;
 - a committee must be a known House or joint committee, written the way the
   parser writes committees ("House Energy and Commerce Committee - Democrats");
 - every word of a title must appear in the listing.
@@ -279,10 +279,15 @@ def _checked_organization(data: dict, listing_text: str) -> str | None:
     office = hiring[0]
     folded_office = " ".join(_fold_words(office))
 
+    if kind == "member_elect" and find_member(f"Rep. {_HONORIFIC_RE.sub('', name)}"):
+        # Already on the member list, sworn in or not: the stricter check below
+        kind = "member"
+
     if kind == "member":
-        # Only a sitting member the listing itself names: many listings don't
+        # Only a listed member the listing itself names: many listings don't
         # name the office, and a guessed member would also match that member's
-        # Domewatch listing as a duplicate. An incoming member is "member_elect".
+        # Domewatch listing as a duplicate. An incoming member who isn't on the
+        # list yet is "member_elect".
         # A committee or caucus hiring under its chair's name is not the
         # member's own office: leave that to the committee check
         if re.search(r"\b(?:committee|subcommittee|caucus|conference)\b", folded_office):
@@ -312,7 +317,6 @@ def _checked_organization(data: dict, listing_text: str) -> str | None:
         if (
             len(_identifying_words(name)) >= 2
             and not _NOT_AN_OFFICE_RE.search(name)
-            and not find_member(f"Rep. {name}")  # a sitting member isn't one
             and _phrase_leads(name, office)
             and _elect_names(name, office)
         ):

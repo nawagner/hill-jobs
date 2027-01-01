@@ -631,3 +631,29 @@ def test_job_detail_removes_unsafe_html(test_client, db_session):
     assert "steal" not in html and "style" not in html
     assert "<p>Duties</p><ul><li><strong>Writing</strong></li></ul>" in html
     assert 'href="mailto:jobs@example.com"' in html
+
+
+def test_filters_find_members_elect_under_every_title(test_client, db_session):
+    _seed_jobs(db_session)
+    titles = {"elect-1": "Congressman-elect Eric Jones", "elect-2": "Rep.-elect Eric Jones", "elect-3": "Representative-elect Eric Jones"}
+    for slug, employer in titles.items():
+        job = db_session.query(Job).filter_by(slug="senate-101").one()
+        db_session.add(
+            Job(
+                slug=slug,
+                title="Scheduler",
+                source_organization=employer,
+                source_system="house-hvaps",
+                source_job_id=slug,
+                source_url="https://example.com",
+                status="open",
+                role_kind="operations",
+                posted_at=job.posted_at,
+            )
+        )
+    db_session.commit()
+    members = [m for m in test_client.get("/api/members").json() if "Jones" in m["name"]]
+    assert members == [{"name": "Rep. Eric Jones", "chamber": "house", "party": "D", "state": "CA"}]
+    for params in ({"member": "Rep. Eric Jones"}, {"state": "CA"}, {"party": "D"}):
+        found = {j["slug"] for j in test_client.get("/api/jobs", params=params).json()["items"]}
+        assert titles.keys() <= found, params

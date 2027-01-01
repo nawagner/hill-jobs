@@ -129,9 +129,11 @@ def test_location_read_from_the_posting():
         # District office only: state from the member list
         ("Staff Assistant", "The office seeks a Staff Assistant for the district office.", "Rep. Norma Torres",
          "California"),
-        # District office only: state from the first sentence (member-elect not on the list)
+        # District office only: state from the first sentence, or from the member list
         ("District Representative", "Massachusetts Democratic Congressman-elect seeks a District Representative "
-         "based in the district office.", "Congressman-elect Dan Koh", "Massachusetts"),
+         "based in the district office.", "Massachusetts Democratic Congressman-elect", "Massachusetts"),
+        ("District Representative", "Congressman-elect Dan Koh seeks a District Representative based in the "
+         "district office.", "Congressman-elect Dan Koh", "Massachusetts"),
         # Mentions both, not a district title: the D.C. job
         ("Legislative Assistant", "Based in the Washington, DC, office, the LA will coordinate with the district "
          "office.", "Rep. Jessica Killin", "Washington, DC"),

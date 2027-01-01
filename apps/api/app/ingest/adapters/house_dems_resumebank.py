@@ -213,7 +213,7 @@ def _member_state(description: str, org: str) -> str | None:
     m = _DISTRICT_CODE_RE.search(description)
     if m and m.group(1) in STATE_NAMES:
         return m.group(1)
-    member = find_member(org) if org.startswith("Rep.") else None
+    member = find_member(org)
     if member:
         return member.state
     first_sentence = re.split(r"(?<=[a-z]{3})\.\s", description, maxsplit=1)[0]

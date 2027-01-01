@@ -2,6 +2,8 @@
 
 ## 2027-01-01
 
+- New members of Congress: add the 115 representatives and 17 senators who take office on January 3, so the Member, Party and State filters and alerts find their jobs. unitedstates/congress-legislators doesn't list them yet, so `generate_member_data.py` takes them from the House Clerk's members-elect file and a list of senators-elect in the script. "-elect" titles ("Congressman-elect", "Rep.-Elect", "Member-elect") now match members
+- Members: add Senators Sherrod Brown and Kevin Hern and Rep. Mark Tedford, sworn in since the last update, and remove Alan Armstrong, Jon Husted, Lauren Boebert and Jimmy Gomez, whom congress-legislators no longer lists
 - Keyword search: list jobs with every search word in the title first, then the employer or location, then the description, newest first within each. Sorting by date alone put 34% of matching titles in the first 10 results on a week of real searches; this puts 96%
 - Keyword search: "intern" and "internship" now find the same jobs, and no longer jobs that only say "internal" or "international", which Postgres stems to "intern"
 - Keyword search: a misspelled search that finds nothing shows results for the nearest spelling (`rapidfuzz`), and says so. `GET /api/jobs` returns it as `corrected_query`
